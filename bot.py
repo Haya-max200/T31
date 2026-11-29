@@ -72,17 +72,19 @@ CATEGORY_IDS = {
 # آيدي روم التقييمات الصحيح
 VOUCHES_CHANNEL_ID = 1555521230419922974
 
-# تخزين حالات تأكيد التريُّد لكل تذكرة وساطة
+# تخزين بيانات أطراف التريد لكل تذكرة وساطة (صاحب الطلب + الطرف الثاني)
 trade_confirmations = {}
+ticket_trade_parties = {}
 
 
 # ---------------------------------------------------------
-# 3. أزرار التحكم داخل التكت
+# 3. أزرار التحكم داخل التكت (تتحقق من رتبة القسم المحددة)
 # ---------------------------------------------------------
 class TicketControlView(View):
 
-  def __init__(self):
+  def __init__(self, section_type: str):
     super().__init__(timeout=None)
+    self.section_type = section_type
 
   @discord.ui.button(
       label="استلام التكت", style=discord.ButtonStyle.green, emoji="🛡️", custom_id="claim_ticket"
@@ -90,9 +92,13 @@ class TicketControlView(View):
   async def claim_ticket(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
-    if not interaction.user.guild_permissions.manage_channels:
+    # التحقق هل المستخدم يمتلك رتبة القسم أو صلاحية الإدارة العالية
+    required_role_id = ROLE_IDS.get(self.section_type)
+    has_role = required_role_id and any(r.id == required_role_id for r in interaction.user.roles)
+    
+    if not has_role and not interaction.user.guild_permissions.manage_channels:
       await interaction.response.send_message(
-          "❌ عذراً، الإدارة فقط هي من تستطيع استلام التكت!", ephemeral=True
+          f"❌ عذراً، رتبة هذا القسم (`{self.section_type}`) فقط هي من تستطيع استلام التكت!", ephemeral=True
       )
       return
 
@@ -131,18 +137,24 @@ class TicketControlView(View):
   async def close_ticket(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
-    if not interaction.user.guild_permissions.manage_channels:
+    required_role_id = ROLE_IDS.get(self.section_type)
+    has_role = required_role_id and any(r.id == required_role_id for r in interaction.user.roles)
+
+    if not has_role and not interaction.user.guild_permissions.manage_channels:
       await interaction.response.send_message(
-          "❌ عذراً، الإدارة فقط هي من تستطيع إغلاق التكت!", ephemeral=True
+          f"❌ عذراً، رتبة هذا القسم (`{self.section_type}`) والإدارة فقط هي من تستطيع إغلاق التكت!", ephemeral=True
       )
       return
     await interaction.response.send_message("🛑 جاري إغلاق التكت وحذفه...")
     await asyncio.sleep(3)
-    await interaction.channel.delete()
+    try:
+      await interaction.channel.delete()
+    except:
+      pass
 
 
 # ---------------------------------------------------------
-# 4. نظام الرد التلقائي وإدارة أمر $تاكيد داخل تكتات الوساطة
+# 4. نظام الرد التلقائي وإدارة أمر $تاكيد لطرفي التريد فقط
 # ---------------------------------------------------------
 @bot.event
 async def on_message(message):
@@ -152,17 +164,21 @@ async def on_message(message):
   channel_name = message.channel.name
   content = message.content.strip()
 
-  # أ) ميزة أمر $تاكيد في تكتات الوساطة
+  # أ) ميزة أمر $تاكيد في تكتات الوساطة (منشن صاحب الطلب والطرف الثاني فقط)
   if "وسيط" in channel_name:
     if content == "$تاكيد":
-      # استخراج الأعضاء المتواجدين في الصلاحيات عدا البوت
-      members = [m for m in message.channel.members if not m.bot]
+      # استخراج أطراف التريد المخزنة لهذه التذكرة (صاحب التكت والطرف الثاني)
+      parties = ticket_trade_parties.get(message.channel.id, [])
+      if not parties:
+        # كاحتياط لو لم تُخزن مسبقاً، نعتبر صاحب آخر رسالة أو أول أعضاء غير إداريين
+        parties = [message.author]
+
       trade_confirmations[message.channel.id] = {
-          "members": members,
+          "members": parties,
           "confirmed": set()
       }
       
-      mentions_str = " ".join([m.mention for m in members])
+      mentions_str = " ".join([m.mention for m in parties])
       embed = discord.Embed(
           title="تأكيد التريد",
           description=(
@@ -183,7 +199,7 @@ async def on_message(message):
         pass
       return
 
-    # التحقق من ردود الموافقة والرفض في تكت الوساطة النشط فيه عملية تأكيد
+    # التحقق من ردود الموافقة والرفض في تكت الوساطة للأطراف المحددة فقط
     if message.channel.id in trade_confirmations:
       data = trade_confirmations[message.channel.id]
       if message.author in data["members"]:
@@ -210,7 +226,7 @@ async def on_message(message):
           await message.channel.send("❌ تم رفض وتلغيم عملية تأكيد التريد من أحد الطرفين.")
           return
 
-  # ب) نظام الرد التلقائي عند كتابة الأرقام (1, 2, 3, 4) داخل التكتات
+  # ب) نظام الرد التلقائي عند كتابة الأرقام داخل التكتات
   if any(x in channel_name for x in ["تكت", "وسيط", "دعم", "تطوير", "ألوان"]):
     team_data = None
     if content == "1":
@@ -301,9 +317,15 @@ class MiddlemanModal(Modal, title="تفاصيل صفقة الوساطة"):
         ("التيب / الهدية", self.tip.value or "لا يوجد"),
     ]
 
-    await create_ticket_channel(
-        interaction, channel_name, "وسيط مضمون", ROLE_IDS["وسيط"], CATEGORY_IDS["وسيط"], discord.Color.gold(), fields, second_member=second_member
+    channel = await create_ticket_channel(
+        interaction, channel_name, "وسيط", ROLE_IDS["وسيط"], CATEGORY_IDS["وسيط"], discord.Color.gold(), fields, second_member=second_member
     )
+    
+    # حفظ أطراف التريد الخاصة بهذا التكت لأمر $تاكيد
+    parties = [interaction.user]
+    if second_member:
+      parties.append(second_member)
+    ticket_trade_parties[channel.id] = parties
 
 
 # ب) استمارة تطوير المابات
@@ -334,7 +356,7 @@ class DevelopmentModal(Modal, title="تفاصيل تطوير المابات"):
     channel_name = f"تكت-تطوير-{num:03d}"
 
     await create_ticket_channel(
-        interaction, channel_name, "تطوير المابات", ROLE_IDS["تطوير"], CATEGORY_IDS["تطوير"], discord.Color.blue(), [
+        interaction, channel_name, "تطوير", ROLE_IDS["تطوير"], CATEGORY_IDS["تطوير"], discord.Color.blue(), [
             ("المراد التطوير", self.dev_target.value),
             ("سعر التطوير", self.dev_price.value),
             ("المقابل", self.mokaabel.value),
@@ -370,7 +392,7 @@ class HouseColorModal(Modal, title="تفاصيل طلب ألوان البيوت"
     channel_name = f"تكت-ألوان-{num:03d}"
 
     await create_ticket_channel(
-        interaction, channel_name, "ألوان بيوت", ROLE_IDS["ألوان"], CATEGORY_IDS["ألوان"], discord.Color.green(), [
+        interaction, channel_name, "ألوان", ROLE_IDS["ألوان"], CATEGORY_IDS["ألوان"], discord.Color.green(), [
             ("نوع الماب", self.map_name),
             ("اللون المطلوب", self.color_name),
             ("الضمان", self.daman.value),
@@ -399,12 +421,12 @@ class SupportModal(Modal, title="الدعم الفني"):
     channel_name = f"تكت-دعم-{num:03d}"
 
     await create_ticket_channel(
-        interaction, channel_name, "الدعم الفني", ROLE_IDS["دعم"], CATEGORY_IDS["دعم"], discord.Color.red(), [("وصف المشكلة", self.issue.value)]
+        interaction, channel_name, "دعم", ROLE_IDS["دعم"], CATEGORY_IDS["دعم"], discord.Color.red(), [("وصف المشكلة", self.issue.value)]
     )
 
 
 # ---------------------------------------------------------
-# 6. قوائم اختيار ألوان البيوت (ماب السرقة وماب النط)
+# 6. قوائم اختيار ألوان البيوت (ماب السرقة يظهر لون النيون فقط)
 # ---------------------------------------------------------
 class ColorSelect(Select):
   def __init__(self, map_name: str):
@@ -453,12 +475,12 @@ class MapSelectView(View):
 
 
 # ---------------------------------------------------------
-# 7. دالة موحدة لإنشاء التكت مع نقلها للكاتيجوري والمنشن
+# 7. دالة موحدة لإنشاء التكت وتوجيهها للكاتيجوري الصحيح
 # ---------------------------------------------------------
 async def create_ticket_channel(
     interaction: discord.Interaction,
     channel_name,
-    service_type,
+    section_type,
     role_id,
     category_id,
     embed_color,
@@ -497,7 +519,9 @@ async def create_ticket_channel(
       overwrites=overwrites
   )
 
-  embed = discord.Embed(title=f"تفاصيل تذكرة: {service_type}", color=embed_color)
+  service_title = "وسيط مضمون" if section_type == "وسيط" else ("تطوير المابات" if section_type == "تطوير" else ("ألوان بيوت" if section_type == "ألوان" else "الدعم الفني"))
+
+  embed = discord.Embed(title=f"تفاصيل تذكرة: {service_title}", color=embed_color)
   embed.set_author(name=user.display_name, icon_url=user.display_avatar.url)
   embed.add_field(name="صاحب الطلب", value=user.mention, inline=False)
 
@@ -510,8 +534,9 @@ async def create_ticket_channel(
   if role:
     mention_text += f" | {role.mention}"
 
-  await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView())
+  await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView(section_type))
   await interaction.response.send_message(f"✅ تم فتح التكت بنجاح في {ticket_channel.mention}", ephemeral=True)
+  return ticket_channel
 
 
 # ---------------------------------------------------------
@@ -608,7 +633,10 @@ async def slash_close(interaction: discord.Interaction):
     return
   await interaction.response.send_message("🛑 سيتم حذف التكت خلال 3 ثوانٍ...")
   await asyncio.sleep(3)
-  await interaction.channel.delete()
+  try:
+    await interaction.channel.delete()
+  except:
+    pass
 
 
 @bot.tree.command(name="lock", description="قفل الروم الحالي")
