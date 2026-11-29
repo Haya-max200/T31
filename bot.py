@@ -28,7 +28,7 @@ def keep_alive():
 
 
 # ---------------------------------------------------------
-# 2. إعدادات البوت والـ IDs للرتب والرومات والعدادات التصاعدية
+# 2. إعدادات البوت والـ IDs للرتب والرومات والكاتيجوريز والعدادات
 # ---------------------------------------------------------
 intents = discord.Intents.default()
 intents.message_content = True
@@ -53,7 +53,7 @@ PANEL_CONFIG = {
     "color": 0x6A0DAD, # اللون البنفسجي الرسمي
 }
 
-# IDs الرتب الخاصة بكل قسم (تم تحديث رتبه ألوان بيوت بالإيدي الجديد)
+# IDs الرتب الخاصة بكل قسم
 ROLE_IDS = {
     "وسيط": 1555673464470376479,
     "تطوير": 1561565278045736970,
@@ -61,8 +61,19 @@ ROLE_IDS = {
     "ألوان": 1562309878695985272,
 }
 
+# آيديال الكاتيجوريز لكل قسم
+CATEGORY_IDS = {
+    "وسيط": 1555679947467784212,
+    "تطوير": 1556375365314945024,
+    "ألوان": 1576555193233969294,
+    "دعم": 1556375191980998698,
+}
+
 # آيدي روم التقييمات الصحيح
 VOUCHES_CHANNEL_ID = 1555521230419922974
+
+# تخزين حالات تأكيد التريُّد لكل تذكرة وساطة
+trade_confirmations = {}
 
 
 # ---------------------------------------------------------
@@ -131,16 +142,76 @@ class TicketControlView(View):
 
 
 # ---------------------------------------------------------
-# 4. نظام الرد التلقائي عند كتابة الأرقام داخل التكتات
+# 4. نظام الرد التلقائي وإدارة أمر $تاكيد داخل تكتات الوساطة
 # ---------------------------------------------------------
 @bot.event
 async def on_message(message):
   if message.author.bot:
     return
 
-  if any(x in message.channel.name for x in ["تكت", "وسيط", "دعم", "تطوير", "ألوان"]):
-    content = message.content.strip()
+  channel_name = message.channel.name
+  content = message.content.strip()
 
+  # أ) ميزة أمر $تاكيد في تكتات الوساطة
+  if "وسيط" in channel_name:
+    if content == "$تاكيد":
+      # استخراج الأعضاء المتواجدين في الصلاحيات عدا البوت
+      members = [m for m in message.channel.members if not m.bot]
+      trade_confirmations[message.channel.id] = {
+          "members": members,
+          "confirmed": set()
+      }
+      
+      mentions_str = " ".join([m.mention for m in members])
+      embed = discord.Embed(
+          title="تأكيد التريد",
+          description=(
+              f"{mentions_str}\n\n"
+              "يرجى من الطرفين كتابة:\n"
+              "✅ موافق\n"
+              "أو\n"
+              "❌ رفض\n"
+              "داخل التذكرة.\n\n"
+              "لن يتم احتساب الرسائل إلا من طرفي التريد."
+          ),
+          color=discord.Color.gold()
+      )
+      await message.channel.send(embed=embed)
+      try:
+        await message.delete()
+      except:
+        pass
+      return
+
+    # التحقق من ردود الموافقة والرفض في تكت الوساطة النشط فيه عملية تأكيد
+    if message.channel.id in trade_confirmations:
+      data = trade_confirmations[message.channel.id]
+      if message.author in data["members"]:
+        if content == "موافق" or content == "✅ موافق" or content == "✅ 1":
+          data["confirmed"].add(message.author)
+          try:
+            await message.add_reaction("✅")
+          except:
+            pass
+
+          # التحقق إذا وافق الطرفان
+          if len(data["confirmed"]) >= len(data["members"]):
+            success_embed = discord.Embed(
+                title="تم تأكيد التريد",
+                description="✅ وافق الطرفان على التريد.\nيمكن للوسيط الآن إكمال التريد.",
+                color=discord.Color.green()
+            )
+            await message.channel.send(embed=success_embed)
+            del trade_confirmations[message.channel.id]
+          return
+
+        elif content == "رفض" or content == "❌ رفض":
+          del trade_confirmations[message.channel.id]
+          await message.channel.send("❌ تم رفض وتلغيم عملية تأكيد التريد من أحد الطرفين.")
+          return
+
+  # ب) نظام الرد التلقائي عند كتابة الأرقام (1, 2, 3, 4) داخل التكتات
+  if any(x in channel_name for x in ["تكت", "وسيط", "دعم", "تطوير", "ألوان"]):
     team_data = None
     if content == "1":
       team_data = ("كان معكم الوسيط", "🤝", discord.Color.gold())
@@ -231,7 +302,7 @@ class MiddlemanModal(Modal, title="تفاصيل صفقة الوساطة"):
     ]
 
     await create_ticket_channel(
-        interaction, channel_name, "وسيط مضمون", ROLE_IDS["وسيط"], discord.Color.gold(), fields, second_member=second_member
+        interaction, channel_name, "وسيط مضمون", ROLE_IDS["وسيط"], CATEGORY_IDS["وسيط"], discord.Color.gold(), fields, second_member=second_member
     )
 
 
@@ -263,7 +334,7 @@ class DevelopmentModal(Modal, title="تفاصيل تطوير المابات"):
     channel_name = f"تكت-تطوير-{num:03d}"
 
     await create_ticket_channel(
-        interaction, channel_name, "تطوير المابات", ROLE_IDS["تطوير"], discord.Color.blue(), [
+        interaction, channel_name, "تطوير المابات", ROLE_IDS["تطوير"], CATEGORY_IDS["تطوير"], discord.Color.blue(), [
             ("المراد التطوير", self.dev_target.value),
             ("سعر التطوير", self.dev_price.value),
             ("المقابل", self.mokaabel.value),
@@ -272,7 +343,7 @@ class DevelopmentModal(Modal, title="تفاصيل تطوير المابات"):
     )
 
 
-# جـ) استمارة طلب ألوان بيوت (تتطلب اختيار الماب واللون أولاً)
+# جـ) استمارة طلب ألوان بيوت
 class HouseColorModal(Modal, title="تفاصيل طلب ألوان البيوت"):
 
   def __init__(self, map_name: str, color_name: str):
@@ -299,7 +370,7 @@ class HouseColorModal(Modal, title="تفاصيل طلب ألوان البيوت"
     channel_name = f"تكت-ألوان-{num:03d}"
 
     await create_ticket_channel(
-        interaction, channel_name, "ألوان بيوت", ROLE_IDS["ألوان"], discord.Color.green(), [
+        interaction, channel_name, "ألوان بيوت", ROLE_IDS["ألوان"], CATEGORY_IDS["ألوان"], discord.Color.green(), [
             ("نوع الماب", self.map_name),
             ("اللون المطلوب", self.color_name),
             ("الضمان", self.daman.value),
@@ -328,7 +399,7 @@ class SupportModal(Modal, title="الدعم الفني"):
     channel_name = f"تكت-دعم-{num:03d}"
 
     await create_ticket_channel(
-        interaction, channel_name, "الدعم الفني", ROLE_IDS["دعم"], discord.Color.red(), [("وصف المشكلة", self.issue.value)]
+        interaction, channel_name, "الدعم الفني", ROLE_IDS["دعم"], CATEGORY_IDS["دعم"], discord.Color.red(), [("وصف المشكلة", self.issue.value)]
     )
 
 
@@ -339,11 +410,13 @@ class ColorSelect(Select):
   def __init__(self, map_name: str):
     self.map_name = map_name
     
-    # إذا كان ماب السرقة، لا تظهر ألوان (لأن الخدمة غير توفرة حالياً)
+    # إذا اخترت ماب السرقة، يظهر فقط "لون النيون"
     if map_name == "ماب السرقة":
-      options = [discord.SelectOption(label="عذراً، الخدمة غير متوفرة حالياً لماب السرقة", value="none", emoji="❌")]
+      options = [
+          discord.SelectOption(label="لون النيون", value="لون النيون", emoji="💡")
+      ]
     else:
-      # إذا كان ماب النط، تظهر فقط ألوان البارتي والهلاوين
+      # إذا اخترت ماب النط، تظهر ألوان البارتي والهلاوين
       options = [
           discord.SelectOption(label="لون البارتي", value="لون البارتي", emoji="🎉"),
           discord.SelectOption(label="لون الهلاوين", value="لون الهلاوين", emoji="🎃"),
@@ -351,9 +424,6 @@ class ColorSelect(Select):
     super().__init__(placeholder="يرجى اختيار اللون المطلوب...", options=options)
 
   async def callback(self, interaction: discord.Interaction):
-    if self.values[0] == "none":
-      await interaction.response.send_message("❌ خدمة ماب السرقة غير متوفرة حالياً.", ephemeral=True)
-      return
     await interaction.response.send_modal(HouseColorModal(self.map_name, self.values[0]))
 
 
@@ -373,10 +443,7 @@ class MapSelect(Select):
 
   async def callback(self, interaction: discord.Interaction):
     selected_map = self.values[0]
-    if selected_map == "ماب السرقة":
-      await interaction.response.send_message("⚠️ عذراً، خدمة ألوان ماب السرقة لم يتم توفيرها حتى الآن.", ephemeral=True)
-    else:
-      await interaction.response.send_message("يرجى تحديد اللون المطلوب:", view=ColorSelectView(selected_map), ephemeral=True)
+    await interaction.response.send_message("يرجى اختيار اللون المطلوب:", view=ColorSelectView(selected_map), ephemeral=True)
 
 
 class MapSelectView(View):
@@ -386,13 +453,14 @@ class MapSelectView(View):
 
 
 # ---------------------------------------------------------
-# 7. دالة موحدة لإنشاء التكت مع العدادات والمنشن التلقائي
+# 7. دالة موحدة لإنشاء التكت مع نقلها للكاتيجوري والمنشن
 # ---------------------------------------------------------
 async def create_ticket_channel(
     interaction: discord.Interaction,
     channel_name,
     service_type,
     role_id,
+    category_id,
     embed_color,
     fields_list,
     second_member=None,
@@ -401,6 +469,7 @@ async def create_ticket_channel(
   user = interaction.user
 
   role = guild.get_role(role_id)
+  category = guild.get_channel(category_id)
 
   overwrites = {
       guild.default_role: discord.PermissionOverwrite(read_messages=False),
@@ -422,7 +491,11 @@ async def create_ticket_channel(
         read_messages=True, send_messages=True, attach_files=True, embed_links=True
     )
 
-  ticket_channel = await guild.create_text_channel(name=channel_name, overwrites=overwrites)
+  ticket_channel = await guild.create_text_channel(
+      name=channel_name, 
+      category=category if isinstance(category, discord.CategoryChannel) else None,
+      overwrites=overwrites
+  )
 
   embed = discord.Embed(title=f"تفاصيل تذكرة: {service_type}", color=embed_color)
   embed.set_author(name=user.display_name, icon_url=user.display_avatar.url)
@@ -438,7 +511,7 @@ async def create_ticket_channel(
     mention_text += f" | {role.mention}"
 
   await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView())
-  await interaction.response.send_message(f"✅ تم فتح التذكتك بنجاح في {ticket_channel.mention}", ephemeral=True)
+  await interaction.response.send_message(f"✅ تم فتح التكت بنجاح في {ticket_channel.mention}", ephemeral=True)
 
 
 # ---------------------------------------------------------
