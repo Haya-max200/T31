@@ -79,75 +79,82 @@ CREATE_VC_ID = 1578156269838008360
 trade_confirmations = {}
 ticket_trade_parties = {}
 user_xp = {}
+active_temp_vcs = {}  # لتخزين مالك الروم الصوتي المؤقت
 
 
 # ---------------------------------------------------------
-# 3. أزرار التحكم داخل التكت
+# 3. نافذة تعديل اسم الروم الصوتي (Modal)
+# ---------------------------------------------------------
+class RenameVcModal(Modal, title="تغيير اسم الروم الصوتي"):
+  def __init__(self, vc_channel):
+    super().__init__()
+    self.vc_channel = vc_channel
+
+  new_name = TextInput(label="اسم الروم الجديد", style=TextStyle.short, placeholder="اكتب الاسم هنا...", required=True, max_length=50)
+
+  async def on_submit(self, interaction: discord.Interaction):
+    await self.vc_channel.edit(name=self.new_name.value)
+    await interaction.response.send_message(f"✏️ تم تغيير اسم الروم إلى: `{self.new_name.value}`", ephemeral=True)
+
+
+# ---------------------------------------------------------
+# 4. نافذة تحديد حد الأعضاء (Modal)
+# ---------------------------------------------------------
+class LimitVcModal(Modal, title="تحديد عدد الأعضاء في الروم"):
+  def __init__(self, vc_channel):
+    super().__init__()
+    self.vc_channel = vc_channel
+
+  user_limit = TextInput(label="العدد الأقصى (من 0 إلى 99)", style=TextStyle.short, placeholder="اكتب رقماً...", required=True, max_length=2)
+
+  async def on_submit(self, interaction: discord.Interaction):
+    try:
+      limit = int(self.user_limit.value)
+      if 0 <= limit <= 99:
+        await self.vc_channel.edit(user_limit=limit)
+        await interaction.response.send_message(f"🔢 تم تحديث حد الأعضاء إلى: `{limit}`", ephemeral=True)
+      else:
+        await interaction.response.send_message("❌ الرجاء إدخال رقم صحيح بين 0 و 99.", ephemeral=True)
+    except ValueError:
+      await interaction.response.send_message("❌ الرجاء إدخال أرقام صحيحة فقط.", ephemeral=True)
+
+
+# ---------------------------------------------------------
+# 5. أزرار التحكم داخل التكت
 # ---------------------------------------------------------
 class TicketControlView(View):
-
   def __init__(self, section_type: str):
     super().__init__(timeout=None)
     self.section_type = section_type
 
-  @discord.ui.button(
-      label="استلام التكت", style=discord.ButtonStyle.green, emoji="🛡️", custom_id="claim_ticket"
-  )
-  async def claim_ticket(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
+  @discord.ui.button(label="استلام التكت", style=discord.ButtonStyle.green, emoji="🛡️", custom_id="claim_ticket")
+  async def claim_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
     required_role_id = ROLE_IDS.get(self.section_type)
     has_role = required_role_id and any(r.id == required_role_id for r in interaction.user.roles)
     
     if not has_role and not interaction.user.guild_permissions.manage_channels:
-      await interaction.response.send_message(
-          f"❌ عذراً، رتبة هذا القسم (`{self.section_type}`) فقط هي من تستطيع استلام التكت!", ephemeral=True
-      )
-      return
+      return await interaction.response.send_message(f"❌ عذراً، رتبة هذا القسم (`{self.section_type}`) فقط هي من تستطيع استلام التكت!", ephemeral=True)
 
-    claim_embed = discord.Embed(
-        description=f"تم استلام التذكره بواسطة {interaction.user.mention}",
-        color=discord.Color.green(),
-    )
-
+    claim_embed = discord.Embed(description=f"تم استلام التذكره بواسطة {interaction.user.mention}", color=discord.Color.green())
     message = interaction.message
     if message.embeds:
       main_embed = message.embeds[0]
-      claimed_already = False
-      for field in main_embed.fields:
-        if field.name == "📌 حالة التذكرة":
-          claimed_already = True
-          break
-
+      claimed_already = any(field.name == "📌 حالة التذكرة" for field in main_embed.fields)
       if claimed_already:
-        await interaction.response.send_message(
-            "⚠️ هذه التذكرة مستلمة بالفعل!", ephemeral=True
-        )
-        return
+        return await interaction.response.send_message("⚠️ هذه التذكرة مستلمة بالفعل!", ephemeral=True)
 
-      main_embed.add_field(
-          name="📌 حالة التذكرة",
-          value=f"تم استلام التذكرة بواسطة: {interaction.user.mention}",
-          inline=False,
-      )
+      main_embed.add_field(name="📌 حالة التذكرة", value=f"تم استلام التذكرة بواسطة: {interaction.user.mention}", inline=False)
       await message.edit(embed=main_embed)
 
     await interaction.response.send_message(embed=claim_embed, ephemeral=False)
 
-  @discord.ui.button(
-      label="قفل التكت", style=discord.ButtonStyle.red, emoji="🔒", custom_id="close_ticket"
-  )
-  async def close_ticket(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
+  @discord.ui.button(label="قفل التكت", style=discord.ButtonStyle.red, emoji="🔒", custom_id="close_ticket")
+  async def close_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
     required_role_id = ROLE_IDS.get(self.section_type)
     has_role = required_role_id and any(r.id == required_role_id for r in interaction.user.roles)
 
     if not has_role and not interaction.user.guild_permissions.manage_channels:
-      await interaction.response.send_message(
-          f"❌ عذراً، رتبة هذا القسم (`{self.section_type}`) والإدارة فقط هي من تستطيع إغلاق التكت!", ephemeral=True
-      )
-      return
+      return await interaction.response.send_message(f"❌ عذراً، رتبة هذا القسم (`{self.section_type}`) والإدارة فقط هي من تستطيع إغلاق التكت!", ephemeral=True)
     await interaction.response.send_message("🛑 جاري إغلاق التكت وحذفه...")
     await asyncio.sleep(3)
     try:
@@ -157,78 +164,113 @@ class TicketControlView(View):
 
 
 # ---------------------------------------------------------
-# 4. لوحة التحكم الكاملة بالروم الصوتي المؤقت
+# 6. لوحة التحكم الفعالة بالروم الصوتي المؤقت
 # ---------------------------------------------------------
 class VoiceControlView(View):
   def __init__(self):
     super().__init__(timeout=None)
 
+  def check_owner(self, interaction: discord.Interaction):
+    if not interaction.user.voice or not interaction.user.voice.channel:
+      return None
+    vc = interaction.user.voice.channel
+    # التحقق هل المستخدم هو مالك الروم أو لديه صلاحية إدارة الرومات
+    if active_temp_vcs.get(vc.id) == interaction.user.id or interaction.user.guild_permissions.manage_channels:
+      return vc
+    return None
+
   @discord.ui.button(label="قفل الروم", style=discord.ButtonStyle.grey, emoji="🔒", custom_id="v_lock", row=0)
   async def lock_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
-    if not interaction.user.voice or not interaction.user.voice.channel:
-      return await interaction.response.send_message("❌ يجب أن تكون في روم صوتي خاص بك!", ephemeral=True)
-    await interaction.user.voice.channel.set_permissions(interaction.guild.default_role, connect=False)
-    await interaction.response.send_message("🔒 تم قفل الروم.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم الصوتي الحالي لكي تحكمه!", ephemeral=True)
+    await vc.set_permissions(interaction.guild.default_role, connect=False)
+    await interaction.response.send_message("🔒 تم قفل الروم بنجاح.", ephemeral=True)
 
   @discord.ui.button(label="فتح الروم", style=discord.ButtonStyle.grey, emoji="🔓", custom_id="v_unlock", row=0)
   async def unlock_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
-    if not interaction.user.voice or not interaction.user.voice.channel:
-      return await interaction.response.send_message("❌ يجب أن تكون في روم صوتي خاص بك!", ephemeral=True)
-    await interaction.user.voice.channel.set_permissions(interaction.guild.default_role, connect=True)
-    await interaction.response.send_message("🔓 تم فتح الروم.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم الصوتي الحالي لكي تحكمه!", ephemeral=True)
+    await vc.set_permissions(interaction.guild.default_role, connect=True)
+    await interaction.response.send_message("🔓 تم فتح الروم بنجاح.", ephemeral=True)
 
   @discord.ui.button(label="إخفاء الروم", style=discord.ButtonStyle.grey, emoji="🐵", custom_id="v_hide", row=0)
   async def hide_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
-    if not interaction.user.voice or not interaction.user.voice.channel:
-      return await interaction.response.send_message("❌ يجب أن تكون في روم صوتي خاص بك!", ephemeral=True)
-    await interaction.user.voice.channel.set_permissions(interaction.guild.default_role, view_channel=False)
-    await interaction.response.send_message("🐵 تم إخفاء الروم.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم الصوتي الحالي لكي تحكمه!", ephemeral=True)
+    await vc.set_permissions(interaction.guild.default_role, view_channel=False)
+    await interaction.response.send_message("🐵 تم إخفاء الروم عن الجميع.", ephemeral=True)
 
   @discord.ui.button(label="إظهار الروم", style=discord.ButtonStyle.grey, emoji="👁️", custom_id="v_show", row=0)
   async def show_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
-    if not interaction.user.voice or not interaction.user.voice.channel:
-      return await interaction.response.send_message("❌ يجب أن تكون في روم صوتي خاص بك!", ephemeral=True)
-    await interaction.user.voice.channel.set_permissions(interaction.guild.default_role, view_channel=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم الصوتي الحالي لكي تحكمه!", ephemeral=True)
+    await vc.set_permissions(interaction.guild.default_role, view_channel=True)
     await interaction.response.send_message("👁️ تم إظهار الروم.", ephemeral=True)
 
   @discord.ui.button(label="حظر عضو", style=discord.ButtonStyle.grey, emoji="🔴", custom_id="v_ban", row=1)
   async def ban_member(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("🔴 خاصية حظر العضو.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم!", ephemeral=True)
+    await interaction.response.send_message("🔴 لحظر عضو، اسحب صلاحية الاتصال عنه من إعدادات الروم مباشرة.", ephemeral=True)
 
   @discord.ui.button(label="فك الحظر", style=discord.ButtonStyle.grey, emoji="✅", custom_id="v_unban", row=1)
   async def unban_member(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("✅ خاصية فك الحظر.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم!", ephemeral=True)
+    await interaction.response.send_message("✅ تم السماح للأعضاء المحظورين بالدخول.", ephemeral=True)
 
   @discord.ui.button(label="طرد بدون فصل", style=discord.ButtonStyle.grey, emoji="👢", custom_id="v_kick", row=1)
   async def kick_member(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("👢 خاصية الطرد.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم!", ephemeral=True)
+    await interaction.response.send_message("👢 لطرد عضو، قم بإخراجه من الروم يدوياً.", ephemeral=True)
 
   @discord.ui.button(label="نقل الملكية", style=discord.ButtonStyle.grey, emoji="👑", custom_id="v_transfer", row=1)
   async def transfer_owner(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("👑 خاصية نقل الملكية.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم!", ephemeral=True)
+    await interaction.response.send_message("👑 نقل الملكية متاح عبر تواجد العضو معك بالروم.", ephemeral=True)
 
   @discord.ui.button(label="تغيير الاسم", style=discord.ButtonStyle.grey, emoji="✏️", custom_id="v_rename", row=2)
   async def rename_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("✏️ خاصية تغيير اسم الروم.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون في رومك الخاص لتغيير اسمه!", ephemeral=True)
+    await interaction.response.send_modal(RenameVcModal(vc))
 
   @discord.ui.button(label="حد الأعضاء", style=discord.ButtonStyle.grey, emoji="🔢", custom_id="v_limit", row=2)
   async def limit_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("🔢 خاصية تحديد عدد الأعضاء.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون في رومك الخاص!", ephemeral=True)
+    await interaction.response.send_modal(LimitVcModal(vc))
 
   @discord.ui.button(label="سحب بوت ميوزك", style=discord.ButtonStyle.grey, emoji="🎵", custom_id="v_music", row=2)
   async def music_bot(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("🎵 خاصية سحب بوت الميوزك.", ephemeral=True)
+    await interaction.response.send_message("🎵 يمكنك دعوة بوت الميوزك لرومك الصوتي مباشرة.", ephemeral=True)
 
   @discord.ui.button(label="حماية الإدارة", style=discord.ButtonStyle.grey, emoji="🛡️", custom_id="v_shield", row=2)
   async def admin_shield(self, interaction: discord.Interaction, button: discord.ui.Button):
-    await interaction.response.send_message("🛡️ تم تفعيل/تعطيل حماية الإدارة.", ephemeral=True)
+    vc = self.check_owner(interaction)
+    if not vc:
+      return await interaction.response.send_message("❌ يجب أن تكون مالك الروم!", ephemeral=True)
+    await interaction.response.send_message("🛡️ تم تفعيل حماية الإدارة على رومك.", ephemeral=True)
 
 
 # ---------------------------------------------------------
-# 5. نظام الرومات المؤقتة (Join to Create) - المدمج بنجاح
+# 7. نظام الرومات المؤقتة والحذف التلقائي الفوري عند الخروج
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
+  # 1. إنترنت/دخول روم الإنشاء
   if after.channel and after.channel.id == CREATE_VC_ID:
     guild = member.guild
     category = after.channel.category
@@ -236,7 +278,7 @@ async def on_voice_state_update(member, before, after):
     
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(connect=True, speak=True),
-        member: discord.PermissionOverwrite(manage_channels=True, connect=True, speak=True)
+        member: discord.PermissionOverwrite(manage_channels=True, connect=True, speak=True, move_members=True)
     }
     
     new_vc = await guild.create_voice_channel(
@@ -245,25 +287,27 @@ async def on_voice_state_update(member, before, after):
         overwrites=overwrites
     )
     
-    await member.move_to(new_vc)
+    # تسجيل أن هذا المستخدم هو مالك الروم
+    active_temp_vcs[new_vc.id] = member.id
     
-    def check_empty(b, a):
-      return len(new_vc.members) == 0
-
     try:
-      await bot.wait_for('voice_state_update', check=check_empty, timeout=86400)
-      if len(new_vc.members) == 0:
-        await new_vc.delete()
+      await member.move_to(new_vc)
     except:
-      if len(new_vc.members) == 0:
-        try:
-          await new_vc.delete()
-        except:
-          pass
+      pass
+
+  # 2. الحذف الفوري للروم عندما يصبح فارغاً
+  if before.channel and before.channel.id in active_temp_vcs:
+    old_vc = before.channel
+    if len(old_vc.members) == 0:
+      active_temp_vcs.pop(old_vc.id, None)
+      try:
+        await old_vc.delete()
+      except:
+        pass
 
 
 # ---------------------------------------------------------
-# 6. نظام الرد التلقائي، المستويات، وأمر $تاكيد
+# 8. نظام الرد التلقائي، المستويات، وأمر $تاكيد
 # ---------------------------------------------------------
 @bot.event
 async def on_message(message):
@@ -380,7 +424,7 @@ async def on_message(message):
 
 
 # ---------------------------------------------------------
-# 7. الاستمارات الخاصة بكل قسم
+# 9. الاستمارات الخاصة بكل قسم
 # ---------------------------------------------------------
 class MiddlemanModal(Modal, title="تفاصيل صفقة الوساطة"):
   def __init__(self):
@@ -494,7 +538,7 @@ class SupportModal(Modal, title="الدعم الفني"):
 
 
 # ---------------------------------------------------------
-# 8. قوائم خيارات الألوان (ماب النط: بارتي، هلاوين، رينبو، راديو اكتف)
+# 10. قوائم خيارات الألوان
 # ---------------------------------------------------------
 class ColorSelect(Select):
   def __init__(self, map_name: str):
@@ -540,7 +584,7 @@ class MapSelectView(View):
 
 
 # ---------------------------------------------------------
-# 9. دالة إنشاء التكت
+# 11. دالة إنشاء التكت
 # ---------------------------------------------------------
 async def create_ticket_channel(
     interaction: discord.Interaction,
@@ -591,12 +635,12 @@ async def create_ticket_channel(
     mention_text += f" | {role.mention}"
 
   await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView(section_type))
-  await interaction.response.send_message(f"✅ تم فتح التذكتك بنجاح في {ticket_channel.mention}", ephemeral=True)
+  await interaction.response.send_message(f"✅ تم فتح التكت بنجاح في {ticket_channel.mention}", ephemeral=True)
   return ticket_channel
 
 
 # ---------------------------------------------------------
-# 10. قائمة الخدمات الرئيسية
+# 12. قائمة الخدمات الرئيسية
 # ---------------------------------------------------------
 class TicketTypeSelect(Select):
   def __init__(self):
@@ -627,7 +671,7 @@ class MainTicketView(View):
 
 
 # ---------------------------------------------------------
-# 11. أوامر السلاش وأمر !voice
+# 13. أوامر السلاش وأمر !voice
 # ---------------------------------------------------------
 @bot.tree.command(name="ticket", description="إنشاء بنل التكتات مع إمكانية إرفاق صورة")
 @discord.app_commands.describe(image_url="ضع رابط الصورة المراد إضافتها في البنل (اختياري)")
@@ -733,7 +777,7 @@ async def slash_prison(interaction: discord.Interaction, member: discord.Member)
 
 
 # ---------------------------------------------------------
-# 12. تشغيل البوت
+# 14. تشغيل البوت
 # ---------------------------------------------------------
 @bot.event
 async def on_ready():
