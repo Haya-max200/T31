@@ -80,6 +80,7 @@ trade_confirmations = {}
 ticket_trade_parties = {}
 user_xp = {}
 active_temp_vcs = {}  # لتخزين مالك الروم الصوتي المؤقت
+voice_timers = {}     # لتخزين أوقات دخول الرومات الصوتية لاحتساب نقاط اللفل
 
 
 # ---------------------------------------------------------
@@ -174,7 +175,6 @@ class VoiceControlView(View):
     if not interaction.user.voice or not interaction.user.voice.channel:
       return None
     vc = interaction.user.voice.channel
-    # التحقق هل المستخدم هو مالك الروم أو لديه صلاحية إدارة الرومات
     if active_temp_vcs.get(vc.id) == interaction.user.id or interaction.user.guild_permissions.manage_channels:
       return vc
     return None
@@ -266,11 +266,11 @@ class VoiceControlView(View):
 
 
 # ---------------------------------------------------------
-# 7. نظام الرومات المؤقتة والحذف التلقائي الفوري عند الخروج
+# 7. نظام الرومات المؤقتة ونظام اللفلات الصوتي والنصي
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
-  # 1. إنترنت/دخول روم الإنشاء
+  # أ) إنشاء الروم المؤقت عند الدخول لروم create
   if after.channel and after.channel.id == CREATE_VC_ID:
     guild = member.guild
     category = after.channel.category
@@ -287,15 +287,13 @@ async def on_voice_state_update(member, before, after):
         overwrites=overwrites
     )
     
-    # تسجيل أن هذا المستخدم هو مالك الروم
     active_temp_vcs[new_vc.id] = member.id
-    
     try:
       await member.move_to(new_vc)
     except:
       pass
 
-  # 2. الحذف الفوري للروم عندما يصبح فارغاً
+  # ب) الحذف الفوري للروم المؤقت عند خروج آخر شخص منه
   if before.channel and before.channel.id in active_temp_vcs:
     old_vc = before.channel
     if len(old_vc.members) == 0:
@@ -305,9 +303,29 @@ async def on_voice_state_update(member, before, after):
       except:
         pass
 
+  # جـ) حساب لفلات وتفاعل الرومات الصوتية (كل دقيقة بـ 5 XP)
+  if before.channel is None and after.channel is not None:
+    if not member.bot:
+      voice_timers[member.id] = asyncio.get_event_loop().time()
+
+  elif before.channel is not None and after.channel is None:
+    if member.id in voice_timers:
+      start_time = voice_timers.pop(member.id)
+      elapsed_time = asyncio.get_event_loop().time() - start_time
+      minutes_spent = int(elapsed_time // 60)
+      if minutes_spent > 0:
+        earned_xp = minutes_spent * 5
+        user_xp[member.id] = user_xp.get(member.id, 0) + earned_xp
+        
+        if user_xp[member.id] >= 100:
+          user_xp[member.id] = 0
+          level_channel = member.guild.get_channel(LEVEL_CHANNEL_ID)
+          if level_channel:
+            await level_channel.send(f"مبروك {member.mention} لقد وصلت الى المستوى 1 بسبب تفاعلك الصوتي 🎉")
+
 
 # ---------------------------------------------------------
-# 8. نظام الرد التلقائي، المستويات، وأمر $تاكيد
+# 8. نظام الرد التلقائي، اللفلات النصية، وأمر $تاكيد
 # ---------------------------------------------------------
 @bot.event
 async def on_message(message):
