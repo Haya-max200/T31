@@ -28,7 +28,7 @@ def keep_alive():
 
 
 # ---------------------------------------------------------
-# 2. إعدادات البوت والـ IDs للرتب والرومات والكاتيجوريز والعدادات
+# 2. إعدادات البوت والـ IDs للرتب والرومات والكاتيجوريز
 # ---------------------------------------------------------
 intents = discord.Intents.default()
 intents.message_content = True
@@ -70,18 +70,19 @@ CATEGORY_IDS = {
     "دعم": 1556375191980998698,
 }
 
-# آيدي روم التقييمات وروم التهنئة بالمستويات
+# آيدي روم التقييمات، روم التهنئة، وروم إنشاء الصوت المؤقت
 VOUCHES_CHANNEL_ID = 1555521230419922974
 LEVEL_CHANNEL_ID = 1578072614964953251
+CREATE_VC_ID = 1578156269838008360
 
-# تخزين بيانات أطراف التريد لكل تذكرة وساطة
+# تخزين البيانات المؤقتة
 trade_confirmations = {}
 ticket_trade_parties = {}
-user_xp = {}  # نظام المستويات البسيط
+user_xp = {}
 
 
 # ---------------------------------------------------------
-# 3. أزرار التحكم داخل التكت (تتحقق من رتبة القسم أو صلاحية الإدارة)
+# 3. أزرار التحكم داخل التكت
 # ---------------------------------------------------------
 class TicketControlView(View):
 
@@ -156,13 +157,12 @@ class TicketControlView(View):
 
 
 # ---------------------------------------------------------
-# 4. لوحة التحكم الكاملة بالروم الصوتي المؤقت (جميع الأزرار)
+# 4. لوحة التحكم الكاملة بالروم الصوتي المؤقت
 # ---------------------------------------------------------
 class VoiceControlView(View):
   def __init__(self):
     super().__init__(timeout=None)
 
-  # الصف الأول
   @discord.ui.button(label="قفل الروم", style=discord.ButtonStyle.grey, emoji="🔒", custom_id="v_lock", row=0)
   async def lock_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
     if not interaction.user.voice or not interaction.user.voice.channel:
@@ -191,7 +191,6 @@ class VoiceControlView(View):
     await interaction.user.voice.channel.set_permissions(interaction.guild.default_role, view_channel=True)
     await interaction.response.send_message("👁️ تم إظهار الروم.", ephemeral=True)
 
-  # الصف الثاني
   @discord.ui.button(label="حظر عضو", style=discord.ButtonStyle.grey, emoji="🔴", custom_id="v_ban", row=1)
   async def ban_member(self, interaction: discord.Interaction, button: discord.ui.Button):
     await interaction.response.send_message("🔴 خاصية حظر العضو.", ephemeral=True)
@@ -208,7 +207,6 @@ class VoiceControlView(View):
   async def transfer_owner(self, interaction: discord.Interaction, button: discord.ui.Button):
     await interaction.response.send_message("👑 خاصية نقل الملكية.", ephemeral=True)
 
-  # الصف الثالث
   @discord.ui.button(label="تغيير الاسم", style=discord.ButtonStyle.grey, emoji="✏️", custom_id="v_rename", row=2)
   async def rename_vc(self, interaction: discord.Interaction, button: discord.ui.Button):
     await interaction.response.send_message("✏️ خاصية تغيير اسم الروم.", ephemeral=True)
@@ -227,14 +225,51 @@ class VoiceControlView(View):
 
 
 # ---------------------------------------------------------
-# 5. نظام الرد التلقائي، المستويات، وأمر $تاكيد
+# 5. نظام الرومات المؤقتة (Join to Create) - المدمج بنجاح
+# ---------------------------------------------------------
+@bot.event
+async def on_voice_state_update(member, before, after):
+  if after.channel and after.channel.id == CREATE_VC_ID:
+    guild = member.guild
+    category = after.channel.category
+    vc_name = f"روم {member.display_name}"
+    
+    overwrites = {
+        guild.default_role: discord.PermissionOverwrite(connect=True, speak=True),
+        member: discord.PermissionOverwrite(manage_channels=True, connect=True, speak=True)
+    }
+    
+    new_vc = await guild.create_voice_channel(
+        name=vc_name,
+        category=category,
+        overwrites=overwrites
+    )
+    
+    await member.move_to(new_vc)
+    
+    def check_empty(b, a):
+      return len(new_vc.members) == 0
+
+    try:
+      await bot.wait_for('voice_state_update', check=check_empty, timeout=86400)
+      if len(new_vc.members) == 0:
+        await new_vc.delete()
+    except:
+      if len(new_vc.members) == 0:
+        try:
+          await new_vc.delete()
+        except:
+          pass
+
+
+# ---------------------------------------------------------
+# 6. نظام الرد التلقائي، المستويات، وأمر $تاكيد
 # ---------------------------------------------------------
 @bot.event
 async def on_message(message):
   if message.author.bot:
     return
 
-  # نظام المستويات البسيط للرسائل
   author_id = message.author.id
   user_xp[author_id] = user_xp.get(author_id, 0) + 5
   if user_xp[author_id] >= 100:
@@ -246,7 +281,6 @@ async def on_message(message):
   channel_name = message.channel.name
   content = message.content.strip()
 
-  # أ) ميزة أمر $تاكيد في تكتات الوساطة
   if "وسيط" in channel_name:
     if content == "$تاكيد":
       parties = ticket_trade_parties.get(message.channel.id, [])
@@ -304,7 +338,6 @@ async def on_message(message):
           await message.channel.send("❌ تم رفض وتلغيم عملية تأكيد التريد من أحد الطرفين.")
           return
 
-  # ب) نظام الرد التلقائي للأرقام
   if any(x in channel_name for x in ["تكت", "وسيط", "دعم", "تطوير", "ألوان"]):
     team_data = None
     if content == "1":
@@ -347,7 +380,7 @@ async def on_message(message):
 
 
 # ---------------------------------------------------------
-# 6. الاستمارات الخاصة بكل قسم
+# 7. الاستمارات الخاصة بكل قسم
 # ---------------------------------------------------------
 class MiddlemanModal(Modal, title="تفاصيل صفقة الوساطة"):
   def __init__(self):
@@ -461,7 +494,7 @@ class SupportModal(Modal, title="الدعم الفني"):
 
 
 # ---------------------------------------------------------
-# 7. قوائم خيارات الألوان (ماب النط: بارتي، هلاوين، رينبو، راديو اكتف)
+# 8. قوائم خيارات الألوان (ماب النط: بارتي، هلاوين، رينبو، راديو اكتف)
 # ---------------------------------------------------------
 class ColorSelect(Select):
   def __init__(self, map_name: str):
@@ -507,7 +540,7 @@ class MapSelectView(View):
 
 
 # ---------------------------------------------------------
-# 8. دالة إنشاء التكت
+# 9. دالة إنشاء التكت
 # ---------------------------------------------------------
 async def create_ticket_channel(
     interaction: discord.Interaction,
@@ -558,12 +591,12 @@ async def create_ticket_channel(
     mention_text += f" | {role.mention}"
 
   await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView(section_type))
-  await interaction.response.send_message(f"✅ تم فتح التكت بنجاح في {ticket_channel.mention}", ephemeral=True)
+  await interaction.response.send_message(f"✅ تم فتح التذكتك بنجاح في {ticket_channel.mention}", ephemeral=True)
   return ticket_channel
 
 
 # ---------------------------------------------------------
-# 9. قائمة الخدمات الرئيسية
+# 10. قائمة الخدمات الرئيسية
 # ---------------------------------------------------------
 class TicketTypeSelect(Select):
   def __init__(self):
@@ -594,7 +627,7 @@ class MainTicketView(View):
 
 
 # ---------------------------------------------------------
-# 10. أوامر السلاش والأوامر العادية (!voice)
+# 11. أوامر السلاش وأمر !voice
 # ---------------------------------------------------------
 @bot.tree.command(name="ticket", description="إنشاء بنل التكتات مع إمكانية إرفاق صورة")
 @discord.app_commands.describe(image_url="ضع رابط الصورة المراد إضافتها في البنل (اختياري)")
@@ -700,7 +733,7 @@ async def slash_prison(interaction: discord.Interaction, member: discord.Member)
 
 
 # ---------------------------------------------------------
-# 11. تشغيل البوت
+# 12. تشغيل البوت
 # ---------------------------------------------------------
 @bot.event
 async def on_ready():
