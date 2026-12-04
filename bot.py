@@ -270,7 +270,7 @@ class VoiceControlView(View):
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
-  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء بدقة وتأكيد الأيدي
+  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء
   if after.channel and after.channel.id == CREATE_VC_ID:
     guild = member.guild
     category = after.channel.category
@@ -279,15 +279,13 @@ async def on_voice_state_update(member, before, after):
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(
             connect=True, 
-            speak=True, 
-            use_voice_activity=True
+            speak=True
         ),
         member: discord.PermissionOverwrite(
             manage_channels=True, 
             connect=True, 
             speak=True, 
-            move_members=True, 
-            use_voice_activity=True
+            move_members=True
         )
     }
     
