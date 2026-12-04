@@ -276,16 +276,19 @@ async def on_voice_state_update(member, before, after):
     category = after.channel.category
     vc_name = f"روم {member.display_name}"
     
+    # ضبط الصلاحيات الافتراضية للسماح بالتحدث الحر والاتصال
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(
             connect=True, 
-            speak=True
+            speak=True,
+            use_vad=True  # السماح بنشاط الصوت التلقائي للجميع
         ),
         member: discord.PermissionOverwrite(
             manage_channels=True, 
             connect=True, 
             speak=True, 
-            move_members=True
+            move_members=True,
+            use_vad=True  # السماح بنشاط الصوت التلقائي لمالك الروم
         )
     }
     
