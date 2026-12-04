@@ -78,7 +78,7 @@ CREATE_VC_ID = 1578156269838008360
 # تخزين البيانات المؤقتة
 trade_confirmations = {}
 ticket_trade_parties = {}
-user_levels = {}      # لحفظ المستوى والنقاط لكل عضو: {user_id: {"xp": 0, "level": 0}}
+user_levels = {}      # لحفظ المستوى والنقاط لكل عضو بشكل مدمج: {user_id: {"xp": 0, "level": 0}}
 active_temp_vcs = {}  # لتخزين مالك الروم الصوتي المؤقت
 voice_timers = {}     # لتخزين أوقات دخول الرومات الصوتية لاحتساب نقاط اللفل
 
@@ -266,7 +266,7 @@ class VoiceControlView(View):
 
 
 # ---------------------------------------------------------
-# 7. نظام الرومات المؤقتة ونظام اللفلات الصوتي والنصي
+# 7. نظام الرومات المؤقتة ونظام اللفلات الصوتي (5 XP لكل دقيقة)
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
@@ -327,11 +327,11 @@ async def on_voice_state_update(member, before, after):
           new_lvl = user_levels[member.id]["level"]
           level_channel = member.guild.get_channel(LEVEL_CHANNEL_ID)
           if level_channel:
-            await level_channel.send(f"مبروك {member.mention} لقد وصلت الى المستوى {new_lvl} بسبب تفاعلك الصوتي 🎉")
+            await level_channel.send(f"مبروك {member.mention} لقد وصلت الى المستوى {new_lvl} 🎉")
 
 
 # ---------------------------------------------------------
-# 8. نظام الرد التلقائي، اللفلات النصية، وأمر $تاكيد
+# 8. نظام الرد التلقائي، اللفلات النصية (5 XP للرسالة)، وأمر $تاكيد
 # ---------------------------------------------------------
 @bot.event
 async def on_message(message):
@@ -409,7 +409,7 @@ async def on_message(message):
 
         elif content in ["رفض", "❌ رفض"]:
           del trade_confirmations[message.channel.id]
-          await message.channel.send("❌ تم رفض وتلغيم عملية تأكيد التريد من أحد الطرفين.")
+          await message.channel.send("❌ تم رفض والغاء عملية تأكيد التريد من أحد الطرفين.")
           return
 
   if any(x in channel_name for x in ["تكت", "وسيط", "دعم", "تطوير", "ألوان"]):
