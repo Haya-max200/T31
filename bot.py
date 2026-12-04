@@ -51,7 +51,7 @@ PANEL_CONFIG = {
         "يرجى اختيار نوع طلبك من القائمة أدناه، ثم أجب على الأسئلة المطلوبة"
         " وسيتم إنشاء التذكرة تلقائياً."
     ),
-    "color": 0x6A0DAD, # اللون البنفسجي الرسمي
+    "color": 0x6A0DAD,
 }
 
 # IDs الرتب الخاصة بكل قسم
@@ -78,9 +78,9 @@ CREATE_VC_ID = 1578156269838008360
 # تخزين البيانات المؤقتة
 trade_confirmations = {}
 ticket_trade_parties = {}
-user_levels = {}      # لحفظ المستوى والنقاط لكل عضو بشكل مدمج: {user_id: {"xp": 0, "level": 0}}
-active_temp_vcs = {}  # لتخزين مالك الروم الصوتي المؤقت
-voice_timers = {}     # لتخزين أوقات دخول الرومات الصوتية لاحتساب نقاط اللفل
+user_levels = {}      
+active_temp_vcs = {}  
+voice_timers = {}     
 
 
 # ---------------------------------------------------------
@@ -270,15 +270,25 @@ class VoiceControlView(View):
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
-  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء
+  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء مع تفعيل Use Voice Activity تلقائياً
   if after.channel and after.channel.id == CREATE_VC_ID:
     guild = member.guild
     category = after.channel.category
     vc_name = f"روم {member.display_name}"
     
     overwrites = {
-        guild.default_role: discord.PermissionOverwrite(connect=True, speak=True),
-        member: discord.PermissionOverwrite(manage_channels=True, connect=True, speak=True, move_members=True)
+        guild.default_role: discord.PermissionOverwrite(
+            connect=True, 
+            speak=True, 
+            use_voice_activity=True
+        ),
+        member: discord.PermissionOverwrite(
+            manage_channels=True, 
+            connect=True, 
+            speak=True, 
+            move_members=True, 
+            use_voice_activity=True
+        )
     }
     
     new_vc = await guild.create_voice_channel(
