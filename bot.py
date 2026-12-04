@@ -78,7 +78,7 @@ CREATE_VC_ID = 1578156269838008360
 # تخزين البيانات المؤقتة
 trade_confirmations = {}
 ticket_trade_parties = {}
-user_xp = {}
+user_levels = {}      # لحفظ المستوى والنقاط لكل عضو: {user_id: {"xp": 0, "level": 0}}
 active_temp_vcs = {}  # لتخزين مالك الروم الصوتي المؤقت
 voice_timers = {}     # لتخزين أوقات دخول الرومات الصوتية لاحتساب نقاط اللفل
 
@@ -270,7 +270,7 @@ class VoiceControlView(View):
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
-  # أ) إنشاء الروم المؤقت عند الدخول لروم create
+  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء
   if after.channel and after.channel.id == CREATE_VC_ID:
     guild = member.guild
     category = after.channel.category
@@ -314,14 +314,20 @@ async def on_voice_state_update(member, before, after):
       elapsed_time = asyncio.get_event_loop().time() - start_time
       minutes_spent = int(elapsed_time // 60)
       if minutes_spent > 0:
-        earned_xp = minutes_spent * 5
-        user_xp[member.id] = user_xp.get(member.id, 0) + earned_xp
+        if member.id not in user_levels:
+          user_levels[member.id] = {"xp": 0, "level": 0}
         
-        if user_xp[member.id] >= 100:
-          user_xp[member.id] = 0
+        user_levels[member.id]["xp"] += minutes_spent * 5
+        
+        if user_levels[member.id]["xp"] >= 100:
+          levels_gained = user_levels[member.id]["xp"] // 100
+          user_levels[member.id]["level"] += levels_gained
+          user_levels[member.id]["xp"] %= 100
+          
+          new_lvl = user_levels[member.id]["level"]
           level_channel = member.guild.get_channel(LEVEL_CHANNEL_ID)
           if level_channel:
-            await level_channel.send(f"مبروك {member.mention} لقد وصلت الى المستوى 1 بسبب تفاعلك الصوتي 🎉")
+            await level_channel.send(f"مبروك {member.mention} لقد وصلت الى المستوى {new_lvl} بسبب تفاعلك الصوتي 🎉")
 
 
 # ---------------------------------------------------------
@@ -333,12 +339,18 @@ async def on_message(message):
     return
 
   author_id = message.author.id
-  user_xp[author_id] = user_xp.get(author_id, 0) + 5
-  if user_xp[author_id] >= 100:
-    user_xp[author_id] = 0
+  if author_id not in user_levels:
+    user_levels[author_id] = {"xp": 0, "level": 0}
+
+  user_levels[author_id]["xp"] += 5
+  if user_levels[author_id]["xp"] >= 100:
+    user_levels[author_id]["xp"] = 0
+    user_levels[author_id]["level"] += 1
+    new_lvl = user_levels[author_id]["level"]
+    
     level_channel = message.guild.get_channel(LEVEL_CHANNEL_ID)
     if level_channel:
-      await level_channel.send(f"مبروك {message.author.mention} لقد وصلت الى المستوى 1 🎉")
+      await level_channel.send(f"مبروك {message.author.mention} لقد وصلت الى المستوى {new_lvl} 🎉")
 
   channel_name = message.channel.name
   content = message.content.strip()
