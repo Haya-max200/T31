@@ -270,7 +270,7 @@ class VoiceControlView(View):
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
-  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء مع تفعيل Use Voice Activity تلقائياً
+  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء بدقة وتأكيد الأيدي
   if after.channel and after.channel.id == CREATE_VC_ID:
     guild = member.guild
     category = after.channel.category
@@ -291,17 +291,17 @@ async def on_voice_state_update(member, before, after):
         )
     }
     
-    new_vc = await guild.create_voice_channel(
-        name=vc_name,
-        category=category,
-        overwrites=overwrites
-    )
-    
-    active_temp_vcs[new_vc.id] = member.id
     try:
+      new_vc = await guild.create_voice_channel(
+          name=vc_name,
+          category=category,
+          overwrites=overwrites
+      )
+      
+      active_temp_vcs[new_vc.id] = member.id
       await member.move_to(new_vc)
-    except:
-      pass
+    except Exception as e:
+      print(f"Error creating voice channel: {e}")
 
   # ب) الحذف الفوري للروم المؤقت عند خروج آخر شخص منه
   if before.channel and before.channel.id in active_temp_vcs:
@@ -419,7 +419,7 @@ async def on_message(message):
 
         elif content in ["رفض", "❌ رفض"]:
           del trade_confirmations[message.channel.id]
-          await message.channel.send("❌ تم رفض والغاء عملية تأكيد التريد من أحد الطرفين.")
+          await message.channel.send("❌ تم رفض وتلغيم عملية تأكيد التريد من أحد الطرفين.")
           return
 
   if any(x in channel_name for x in ["تكت", "وسيط", "دعم", "تطوير", "ألوان"]):
@@ -675,7 +675,7 @@ async def create_ticket_channel(
     mention_text += f" | {role.mention}"
 
   await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView(section_type))
-  await interaction.response.send_message(f"✅ تم فتح التكت بنجاح في {ticket_channel.mention}", ephemeral=True)
+  await interaction.response.send_message(f"✅ تم فتح التذكتك بنجاح في {ticket_channel.mention}", ephemeral=True)
   return ticket_channel
 
 
