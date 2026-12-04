@@ -266,12 +266,17 @@ class VoiceControlView(View):
 
 
 # ---------------------------------------------------------
-# 7. نظام الرومات المؤقتة ونظام اللفلات الصوتي (5 XP لكل دقيقة)
+# 7. نظام الرومات المؤقتة ونظام اللفلات الصوتي (مع فحص مطابقة الآيدي)
 # ---------------------------------------------------------
 @bot.event
 async def on_voice_state_update(member, before, after):
-  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء
+  # طباعة تتبعية لرؤية الحدث في شاشة Logs
+  if after.channel:
+    print(f"DEBUG VOICE: {member.name} entered channel -> {after.channel.name} (ID: {after.channel.id})")
+
+  # أ) إنشاء الروم المؤقت عند الدخول لروم الإنشاء بالضبط
   if after.channel and after.channel.id == CREATE_VC_ID:
+    print(f"SUCCESS: Matched CREATE_VC_ID! Creating room for {member.name}...")
     guild = member.guild
     category = after.channel.category
     vc_name = f"روم {member.display_name}"
@@ -279,15 +284,13 @@ async def on_voice_state_update(member, before, after):
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(
             connect=True, 
-            speak=True,
-            use_vad=True
+            speak=True
         ),
         member: discord.PermissionOverwrite(
             manage_channels=True, 
             connect=True, 
             speak=True, 
-            move_members=True,
-            use_vad=True
+            move_members=True
         )
     }
     
@@ -297,11 +300,11 @@ async def on_voice_state_update(member, before, after):
           category=category,
           overwrites=overwrites
       )
-      
       active_temp_vcs[new_vc.id] = member.id
       await member.move_to(new_vc)
+      print(f"SUCCESS: Created room and moved user successfully.")
     except Exception as e:
-      print(f"Error creating voice channel: {e}")
+      print(f"ERROR creating voice channel: {e}")
 
   # ب) الحذف الفوري للروم المؤقت عند خروج آخر شخص منه
   if before.channel and before.channel.id in active_temp_vcs:
