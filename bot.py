@@ -287,7 +287,8 @@ active_temp_vcs = {}
 voice_timers = {}
 action_tracker = defaultdict(lambda: defaultdict(deque))
 join_tracker = defaultdict(deque)
-active_giveaways = {}async def send_mod_log(guild: discord.Guild, title: str, description: str, color=discord.Color.orange()):
+active_giveaways = {}
+async def send_mod_log(guild: discord.Guild, title: str, description: str, color=discord.Color.orange()):
     cfg = get_guild_config(guild.id)
     log_id = int(cfg.get("mod_log_channel_id") or 0)
     if not log_id:
