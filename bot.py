@@ -98,7 +98,6 @@ def get_dynamic_prefix(bot_instance, message: discord.Message):
 
 
 def parse_duration(duration_str: str) -> int | None:
-    """يحول مدد مثل 10s, 5m, 2h, 1d إلى ثوانٍ."""
     match = re.fullmatch(r"(\d+)([smhd])", duration_str.strip().lower())
     if not match:
         return None
@@ -117,7 +116,7 @@ bot = commands.Bot(command_prefix=get_dynamic_prefix, intents=intents)
 temp_voice_channels = set()
 action_tracker = defaultdict(lambda: defaultdict(deque))
 join_tracker = defaultdict(deque)
-active_giveaways = {}  # message_id -> {"prize": str, "entries": set[int], "end_time": float, "winners_count": int}
+active_giveaways = {}
 
 
 def is_protected_actor(guild: discord.Guild, user: discord.Member | discord.User | None) -> bool:
@@ -191,7 +190,7 @@ async def on_command_error(ctx: commands.Context, error):
     elif isinstance(error, commands.BotMissingPermissions):
         await ctx.send("❌ تنقصني صلاحيات في السيرفر لتنفيذ هذا الأمر.")
     elif isinstance(error, commands.MissingRequiredArgument):
-        await ctx.send(f"⚠️ تنقصك بعض البيانات في الأمر. اكتب `{ctx.prefix}help` أو راجع طريقة استخدام الأمر.")
+        await ctx.send(f"⚠️ تنقصك بعض البيانات في الأمر. اكتب `{ctx.prefix}اوامر` لعرض القائمة.")
     elif isinstance(error, commands.BadArgument):
         await ctx.send("⚠️ تأكد من كتابة العضو أو الرقم أو المدة بشكل صحيح.")
     elif isinstance(error, commands.CommandNotFound):
@@ -274,7 +273,6 @@ async def on_message(message: discord.Message):
     cfg = get_guild_config(message.guild.id)
     prefix = cfg.get("prefix", "!") or "!"
 
-    # الردود التلقائية (تُتجاهل إذا كانت الرسالة أمراً يبدأ بالبادئة)
     if not message.content.startswith(prefix):
         auto_replies = cfg.get("auto_replies") or {}
         content_lower = message.content.strip().lower()
@@ -286,7 +284,6 @@ async def on_message(message: discord.Message):
                     pass
                 break
 
-    # نظام المستويات
     if levels_col is not None:
         doc_id = f"{message.guild.id}_{message.author.id}"
         user_data = levels_col.find_one({"_id": doc_id}) or {"xp": 0, "level": 1}
@@ -317,7 +314,6 @@ async def on_message(message: discord.Message):
     await bot.process_commands(message)
 
 
-# مراقبة التخريب (Anti-Nuke)
 @bot.event
 async def on_guild_channel_delete(channel: discord.abc.GuildChannel):
     cfg = get_guild_config(channel.guild.id)
@@ -457,7 +453,6 @@ async def rank_cmd(ctx: commands.Context, member: discord.Member = None):
     await ctx.send(f"📊 **{target.display_name}** — المستوى: `{data['level']}` | الخبرة: `{data['xp']}/{data['level']*100} XP`")
 
 
-# --- الأوامر الإدارية ---
 def can_moderate_member(ctx: commands.Context, target: discord.Member) -> bool:
     if target.id == ctx.author.id:
         return False
@@ -574,7 +569,6 @@ async def role_cmd(ctx: commands.Context, member: discord.Member, role: discord.
         await ctx.send(f"➕ تم إعطاء رتبة **{role.name}** إلى {member.mention}.")
 
 
-# --- نظام القيف أواي (Giveaway) ---
 class GiveawayJoinView(discord.ui.View):
     def __init__(self, msg_id: int):
         super().__init__(timeout=None)
@@ -598,7 +592,6 @@ class GiveawayJoinView(discord.ui.View):
 @bot.command(name="giveaway", aliases=["قيف", "قيف_اواي"])
 @commands.has_permissions(manage_guild=True)
 async def giveaway_cmd(ctx: commands.Context, duration: str, winners: int, *, prize: str):
-    """مثال: !giveaway 10m 1 Nitro Classic"""
     seconds = parse_duration(duration)
     if seconds is None or seconds < 5:
         await ctx.send("⚠️ حدد مدة صحيحة مثل: `30s`، `10m`، `2h`، `1d`.")
@@ -657,8 +650,8 @@ async def giveaway_cmd(ctx: commands.Context, duration: str, winners: int, *, pr
     await ctx.send(f"🎊 مبروك للفائزين: {winners_mentions} في قيف أواي **{prize}**!")
 
 
-@bot.command(name="help", aliases=["مساعدة", "اوامر"])
-async def help_cmd(ctx: commands.Context):
+@bot.command(name="commands_list", aliases=["مساعدة", "اوامر"])
+async def commands_list_cmd(ctx: commands.Context):
     p = ctx.prefix
     embed = discord.Embed(
         title="📜 قائمة أوامر البوت",
