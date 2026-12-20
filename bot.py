@@ -3437,7 +3437,326 @@ def manage_guild(guild_id: int):
         applications_text=applications_text,
         msg=status_msg,
     )
+# ---------- أوامر الإشراف والألعاب عبر السلاش (/) ----------
+@bot.tree.command(name="ban", description="حظر عضو من السيرفر")
+@discord.app_commands.describe(member="العضو", reason="السبب")
+async def slash_ban(interaction: discord.Interaction, member: discord.Member, reason: str = "بدون سبب"):
+    if not interaction.user.guild_permissions.ban_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية الحظر.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "ban"):
+        return await interaction.response.send_message("⛔ أمر الحظر معطّل من الداش بورد.", ephemeral=True)
+    await member.ban(reason=f"{reason} | {interaction.user}")
+    await interaction.response.send_message(f"🔨 تم حظر {member.mention} | **السبب:** {reason}")
+    await send_mod_log(interaction.guild, "🔨 حظر عضو", f"**العضو:** {member} (`{member.id}`)\n**المشرف:** {interaction.user.mention}\n**السبب:** {reason}", discord.Color.red())
 
+
+@bot.tree.command(name="unban", description="إزالة الحظر عن عضو عبر الآيدي")
+@discord.app_commands.describe(user_id="آيدي العضو")
+async def slash_unban(interaction: discord.Interaction, user_id: str):
+    if not interaction.user.guild_permissions.ban_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية فك الحظر.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "unban"):
+        return await interaction.response.send_message("⛔ أمر فك الحظر معطّل من الداش بورد.", ephemeral=True)
+    await interaction.guild.unban(discord.Object(id=int(user_id)), reason=f"By {interaction.user}")
+    await interaction.response.send_message(f"✅ تم فك الحظر عن `{user_id}`.")
+
+
+@bot.tree.command(name="kick", description="طرد عضو من السيرفر")
+@discord.app_commands.describe(member="العضو", reason="السبب")
+async def slash_kick(interaction: discord.Interaction, member: discord.Member, reason: str = "بدون سبب"):
+    if not interaction.user.guild_permissions.kick_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية الطرد.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "kick"):
+        return await interaction.response.send_message("⛔ أمر الطرد معطّل من الداش بورد.", ephemeral=True)
+    await member.kick(reason=f"{reason} | {interaction.user}")
+    await interaction.response.send_message(f"👢 تم طرد {member.mention} | **السبب:** {reason}")
+    await send_mod_log(interaction.guild, "👢 طرد عضو", f"**العضو:** {member} (`{member.id}`)\n**المشرف:** {interaction.user.mention}\n**السبب:** {reason}", discord.Color.orange())
+
+
+@bot.tree.command(name="timeout", description="إعطاء وقت مستقطع لعضو")
+@discord.app_commands.describe(member="العضو", duration="المدة مثل 10m أو 2h أو 1d", reason="السبب")
+async def slash_timeout(interaction: discord.Interaction, member: discord.Member, duration: str, reason: str = "بدون سبب"):
+    if not interaction.user.guild_permissions.moderate_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية التايم أوت.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "timeout"):
+        return await interaction.response.send_message("⛔ أمر التايم أوت معطّل من الداش بورد.", ephemeral=True)
+    seconds = parse_duration(duration)
+    if not seconds or seconds <= 0 or seconds > 28 * 86400:
+        return await interaction.response.send_message("⚠️ اكتب مدة صحيحة مثل `10m` أو `2h` أو `1d`.", ephemeral=True)
+    await member.timeout(discord.utils.utcnow() + datetime.timedelta(seconds=seconds), reason=f"{reason} | {interaction.user}")
+    await interaction.response.send_message(f"⏳ تم إعطاء تايم أوت لـ {member.mention} لمدة `{duration}` | **السبب:** {reason}")
+
+
+@bot.tree.command(name="untimeout", description="إزالة الوقت المستقطع عن عضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_untimeout(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.moderate_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "untimeout"):
+        return await interaction.response.send_message("⛔ الأمر معطّل من الداش بورد.", ephemeral=True)
+    await member.timeout(None, reason=f"By {interaction.user}")
+    await interaction.response.send_message(f"✅ تم فك التايم أوت عن {member.mention}.")
+
+
+@bot.tree.command(name="clear", description="حذف رسائل من الشات الحالي")
+@discord.app_commands.describe(amount="عدد الرسائل (1 إلى 100)")
+async def slash_clear(interaction: discord.Interaction, amount: int):
+    if not interaction.user.guild_permissions.manage_messages:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية مسح الرسائل.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "clear"):
+        return await interaction.response.send_message("⛔ أمر المسح معطّل من الداش بورد.", ephemeral=True)
+    if amount < 1 or amount > 100:
+        return await interaction.response.send_message("⚠️ اختر عدداً بين `1` و `100`.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    deleted = await interaction.channel.purge(limit=amount)
+    await interaction.followup.send(f"🧹 تم مسح `{len(deleted)}` رسالة.", ephemeral=True)
+
+
+@bot.tree.command(name="slowmode", description="تفعيل أو تعطيل الوضع البطيء")
+@discord.app_commands.describe(seconds="عدد الثواني (0 للتعطيل)")
+async def slash_slowmode(interaction: discord.Interaction, seconds: int):
+    if not interaction.user.guild_permissions.manage_channels:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "slowmode"):
+        return await interaction.response.send_message("⛔ الأمر معطّل من الداش بورد.", ephemeral=True)
+    await interaction.channel.edit(slowmode_delay=max(0, min(seconds, 21600)))
+    await interaction.response.send_message(f"⏱️ تم ضبط الوضع البطيء على `{seconds}` ثانية.")
+
+
+@bot.tree.command(name="role", description="إعطاء أو إزالة رتبة من عضو")
+@discord.app_commands.describe(member="العضو", role="الرتبة")
+async def slash_role(interaction: discord.Interaction, member: discord.Member, role: discord.Role):
+    if not interaction.user.guild_permissions.manage_roles:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية إدارة الرتب.", ephemeral=True)
+    if not is_command_enabled(interaction.guild.id, "role"):
+        return await interaction.response.send_message("⛔ الأمر معطّل من الداش بورد.", ephemeral=True)
+    if role in member.roles:
+        await member.remove_roles(role)
+        await interaction.response.send_message(f"➖ تم سحب رتبة **{role.name}** من {member.mention}.")
+    else:
+        await member.add_roles(role)
+        await interaction.response.send_message(f"➕ تم إعطاء رتبة **{role.name}** لـ {member.mention}.")
+
+
+@bot.tree.command(name="warnings", description="عرض تحذيرات عضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_warnings(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.manage_messages:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    doc = warns_col.find_one({"_id": f"{interaction.guild.id}_{member.id}"}) if warns_col is not None else None
+    w_list = (doc or {}).get("list", [])
+    if not w_list:
+        return await interaction.response.send_message(f"✅ لا توجد تحذيرات على {member.mention}.")
+    lines = [f"`#{i+1}` **{w['reason']}** — `{w['mod']}`" for i, w in enumerate(w_list[-15:])]
+    await interaction.response.send_message(embed=discord.Embed(title=f"⚠️ تحذيرات {member.display_name}", description="\n".join(lines), color=discord.Color.gold()))
+
+
+@bot.tree.command(name="clearwarnings", description="مسح جميع تحذيرات عضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_clearwarnings(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("❌ للإدارة فقط.", ephemeral=True)
+    if warns_col is not None:
+        warns_col.delete_one({"_id": f"{interaction.guild.id}_{member.id}"})
+    await interaction.response.send_message(f"🧹 تم مسح تحذيرات {member.mention}.")
+
+
+@bot.tree.command(name="mute", description="إعطاء إسكات كتابي لعضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_mute(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.manage_roles:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    m_role = discord.utils.get(interaction.guild.roles, name="Muted")
+    if not m_role:
+        m_role = await interaction.guild.create_role(name="Muted")
+        for ch in interaction.guild.text_channels:
+            try:
+                await ch.set_permissions(m_role, send_messages=False)
+            except Exception:
+                pass
+    await member.add_roles(m_role)
+    await interaction.response.send_message(f"🤐 تم إعطاء إسكات كتابي لـ {member.mention}.")
+
+
+@bot.tree.command(name="unmute", description="فك الإسكات الكتابي عن عضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_unmute(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.manage_roles:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    m_role = discord.utils.get(interaction.guild.roles, name="Muted")
+    if m_role and m_role in member.roles:
+        await member.remove_roles(m_role)
+    await interaction.response.send_message(f"🔊 تم فك الإسكات الكتابي عن {member.mention}.")
+
+
+@bot.tree.command(name="vmute", description="إسكات صوتي لعضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_vmute(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.mute_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    if not member.voice:
+        return await interaction.response.send_message("❌ العضو ليس في روم صوتي.", ephemeral=True)
+    await member.edit(mute=True)
+    await interaction.response.send_message(f"🎙️ تم إسكات {member.mention} صوتياً.")
+
+
+@bot.tree.command(name="vunmute", description="فك الإسكات الصوتي عن عضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_vunmute(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.mute_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    if not member.voice:
+        return await interaction.response.send_message("❌ العضو ليس في روم صوتي.", ephemeral=True)
+    await member.edit(mute=False)
+    await interaction.response.send_message(f"🎙️ تم فك الإسكات الصوتي عن {member.mention}.")
+
+
+@bot.tree.command(name="unprison", description="فك السجن عن عضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_unprison(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.manage_roles:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    p_role = discord.utils.get(interaction.guild.roles, name="Prison")
+    if p_role and p_role in member.roles:
+        await member.remove_roles(p_role)
+    await interaction.response.send_message(f"🔓 تم فك السجن عن {member.mention}.")
+
+
+@bot.tree.command(name="move", description="نقل عضو إلى روم صوتي")
+@discord.app_commands.describe(member="العضو", channel="الروم الصوتي")
+async def slash_move(interaction: discord.Interaction, member: discord.Member, channel: discord.VoiceChannel):
+    if not interaction.user.guild_permissions.move_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    if not member.voice:
+        return await interaction.response.send_message("❌ العضو ليس في روم صوتي.", ephemeral=True)
+    await member.move_to(channel)
+    await interaction.response.send_message(f"🔀 تم نقل {member.mention} إلى {channel.mention}.")
+
+
+@bot.tree.command(name="vkick", description="طرد عضو من الروم الصوتي")
+@discord.app_commands.describe(member="العضو")
+async def slash_vkick(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.move_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    if not member.voice:
+        return await interaction.response.send_message("❌ العضو ليس في روم صوتي.", ephemeral=True)
+    await member.move_to(None)
+    await interaction.response.send_message(f"🔇 تم فصل {member.mention} من الروم الصوتي.")
+
+
+@bot.tree.command(name="nick", description="تغيير أو إزالة الاسم المستعار لعضو")
+@discord.app_commands.describe(member="العضو", nickname="الاسم الجديد")
+async def slash_nick(interaction: discord.Interaction, member: discord.Member, nickname: str = None):
+    if not interaction.user.guild_permissions.manage_nicknames:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    await member.edit(nick=nickname)
+    await interaction.response.send_message(f"✏️ تم تحديث اسم {member.mention}.")
+
+
+@bot.tree.command(name="rar", description="إزالة جميع الرتب القابلة للإزالة من عضو")
+@discord.app_commands.describe(member="العضو")
+async def slash_rar(interaction: discord.Interaction, member: discord.Member):
+    if not interaction.user.guild_permissions.manage_roles:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    removable = [r for r in member.roles if r != interaction.guild.default_role and r.is_assignable()]
+    if not removable:
+        return await interaction.response.send_message("ℹ️ لا توجد رتب قابلة للإزالة.", ephemeral=True)
+    await member.remove_roles(*removable, reason=f"By {interaction.user}")
+    await interaction.response.send_message(f"🧹 تم إزالة جميع الرتب من {member.mention}.")
+
+
+@bot.tree.command(name="modlist", description="عرض المسجونين والمسكتين والذين عليهم تايم أوت")
+async def slash_modlist(interaction: discord.Interaction):
+    if not interaction.user.guild_permissions.moderate_members:
+        return await interaction.response.send_message("❌ ليس لديك صلاحية.", ephemeral=True)
+    p_role = discord.utils.get(interaction.guild.roles, name="Prison")
+    m_role = discord.utils.get(interaction.guild.roles, name="Muted")
+    prisoners = [m.mention for m in interaction.guild.members if p_role and p_role in m.roles]
+    muted = [m.mention for m in interaction.guild.members if m_role and m_role in m.roles]
+    timed_out = [m.mention for m in interaction.guild.members if m.timed_out_until and m.timed_out_until > discord.utils.utcnow()]
+    desc = (
+        f"**🔒 المسجونون:** {', '.join(prisoners) or 'لا يوجد'}\n"
+        f"**🤐 الإسكات الكتابي:** {', '.join(muted) or 'لا يوجد'}\n"
+        f"**⏳ التايم أوت:** {', '.join(timed_out) or 'لا يوجد'}"
+    )
+    await interaction.response.send_message(embed=discord.Embed(title="📋 قائمة العقوبات الحالية", description=desc, color=discord.Color.dark_theme()))
+
+
+# ---------- أوامر الألعاب عبر السلاش (/) ----------
+@bot.tree.command(name="roulette", description="لعبة الروليت العشوائية بين أعضاء السيرفر")
+async def slash_roulette(interaction: discord.Interaction):
+    pool = [m for m in interaction.guild.members if not m.bot]
+    if len(pool) < 2:
+        return await interaction.response.send_message("⚠️ نحتاج عضوين على الأقل في السيرفر.", ephemeral=True)
+    chosen = random.choice(pool)
+    await interaction.response.send_message(embed=discord.Embed(title="🎡 لعبة الروليت", description=f"دارت العجلة ووقع الاختيار على: {chosen.mention} 🎯", color=discord.Color.gold()))
+
+
+@bot.tree.command(name="ttt", description="لعبة إكس-أو (XO) مع عضو")
+@discord.app_commands.describe(opponent="الخصم")
+async def slash_ttt(interaction: discord.Interaction, opponent: discord.Member):
+    if opponent.bot or opponent.id == interaction.user.id:
+        return await interaction.response.send_message("⚠️ اختر عضواً حقيقياً غير نفسك.", ephemeral=True)
+    board = ["⬜"] * 9
+    turn_id = interaction.user.id
+
+    class SlashTTTView(View):
+        def __init__(self):
+            super().__init__(timeout=120)
+            self.rebuild()
+
+        def rebuild(self):
+            self.clear_items()
+            for idx in range(9):
+                btn = discord.ui.Button(label="⬜" if board[idx] == "⬜" else board[idx], row=idx // 3, style=discord.ButtonStyle.secondary)
+
+                async def _click(inter: discord.Interaction, pos=idx):
+                    nonlocal turn_id
+                    if inter.user.id != turn_id:
+                        return await inter.response.send_message("⏳ ليس دورك الآن!", ephemeral=True)
+                    if board[pos] != "⬜":
+                        return await inter.response.send_message("⚠️ الخانة محجوزة!", ephemeral=True)
+                    mark = "❌" if turn_id == interaction.user.id else "⭕"
+                    board[pos] = mark
+                    wins = [(0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6)]
+                    winner = next((inter.user for a, b, c in wins if board[a] != "⬜" and board[a] == board[b] == board[c]), None)
+                    if winner:
+                        for item in self.children:
+                            item.disabled = True
+                        await inter.response.edit_message(content=f"🏆 فاز {winner.mention} ({mark}) في إكس-أو!", view=self)
+                    elif "⬜" not in board:
+                        for item in self.children:
+                            item.disabled = True
+                        await inter.response.edit_message(content="🤝 تعادل في لعبة إكس-أو!", view=self)
+                    else:
+                        turn_id = opponent.id if turn_id == interaction.user.id else interaction.user.id
+                        self.rebuild()
+                        await inter.response.edit_message(content=f"🎮 الدور الآن على: <@{turn_id}>", view=self)
+
+                btn.callback = _click
+                self.add_item(btn)
+
+    await interaction.response.send_message(f"🎮 بدأت لعبة إكس-أو بين {interaction.user.mention} (❌) و {opponent.mention} (⭕) — الدور على {interaction.user.mention}", view=SlashTTTView())
+
+
+@bot.tree.command(name="mafia", description="لعبة المافيا العشوائية")
+async def slash_mafia(interaction: discord.Interaction):
+    pool = [m for m in interaction.guild.members if not m.bot]
+    if len(pool) < 3:
+        return await interaction.response.send_message("⚠️ نحتاج 3 أعضاء على الأقل في السيرفر.", ephemeral=True)
+    sample = random.sample(pool, min(len(pool), 8))
+    mafia_mem = random.choice(sample)
+    lines = [f"{m.mention}: **{'🕵️ مافيا' if m.id == mafia_mem.id else '👤 مواطن'}**" for m in sample]
+    await interaction.response.send_message(embed=discord.Embed(title="🕵️ جولة مافيا سريعة", description="\n".join(lines), color=discord.Color.dark_red()))
+
+
+@bot.tree.command(name="hideandseek", description="لعبة الغميضة العشوائية")
+async def slash_hideandseek(interaction: discord.Interaction):
+    pool = [m for m in interaction.guild.members if not m.bot]
+    if len(pool) < 2:
+        return await interaction.response.send_message("⚠️ نحتاج عضوين على الأقل.", ephemeral=True)
+    seeker = random.choice(pool)
+    await interaction.response.send_message(embed=discord.Embed(title="🙈 لعبة الغميضة", description=f"الباحث هو {seeker.mention}! أمام البقية 30 ثانية للاختباء.", color=discord.Color.teal()))
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
