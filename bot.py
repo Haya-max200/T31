@@ -3680,8 +3680,6 @@ async def slash_modlist(interaction: discord.Interaction):
         f"**⏳ التايم أوت:** {', '.join(timed_out) or 'لا يوجد'}"
     )
     await interaction.response.send_message(embed=discord.Embed(title="📋 قائمة العقوبات الحالية", description=desc, color=discord.Color.dark_theme()))
-
-
 # ---------- أوامر الألعاب عبر السلاش (/) ----------
 @bot.tree.command(name="roulette", description="لعبة الروليت العشوائية بين أعضاء السيرفر")
 async def slash_roulette(interaction: discord.Interaction):
@@ -3738,26 +3736,9 @@ async def slash_ttt(interaction: discord.Interaction, opponent: discord.Member):
 
     await interaction.response.send_message(f"🎮 بدأت لعبة إكس-أو بين {interaction.user.mention} (❌) و {opponent.mention} (⭕) — الدور على {interaction.user.mention}", view=SlashTTTView())
 
-
 @bot.tree.command(name="mafia", description="لعبة المافيا العشوائية")
 async def slash_mafia(interaction: discord.Interaction):
-    pool = [m for m in interaction.guild.members if not m.bot]
-    if len(pool) < 3:
-        return await interaction.response.send_message("⚠️ نحتاج 3 أعضاء على الأقل في السيرفر.", ephemeral=True)
-    sample = random.sample(pool, min(len(pool), 8))
-    mafia_mem = random.choice(sample)
-    lines = [f"{m.mention}: **{'🕵️ مافيا' if m.id == mafia_mem.id else '👤 مواطن'}**" for m in sample]
-    await interaction.response.send_message(embed=discord.Embed(title="🕵️ جولة مافيا سريعة", description="\n".join(lines), color=discord.Color.dark_red()))
-
-
-@bot.tree.command(name="hideandseek", description="لعبة الغميضة العشوائية")
-async def slash_hideandseek(interaction: discord.Interaction):
-    pool = [m for m in interaction.guild.members if not m.bot]
-    if len(pool) < 2:
-        return await interaction.response.send_message("⚠️ نحتاج عضوين على الأقل.", ephemeral=True)
-    seeker = random.choice(pool)
-    await interaction.response.send_message(embed=discord.Embed(title="🙈 لعبة الغميضة", description=f"الباحث هو {seeker.mention}! أمام البقية 30 ثانية للاختباء.", color=discord.Color.teal()))
-
+    pool = [m 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
