@@ -3738,11 +3738,10 @@ async def slash_ttt(interaction: discord.Interaction, opponent: discord.Member):
 
 @bot.tree.command(name="mafia", description="لعبة المافيا العشوائية")
 async def slash_mafia(interaction: discord.Interaction):
-    pool = [m 
+    pool = [m for m in interaction.guild.members if not m.bot]
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
-
 
 if __name__ == "__main__":
     if not TOKEN:
