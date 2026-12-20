@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import datetime
 import os
 import random
@@ -9,41 +10,26 @@ from collections import defaultdict, deque
 from urllib.parse import urlencode
 
 import discord
-from discord import TextStyle
 from discord.ext import commands
 from discord.ui import Modal, Select, TextInput, View
-from flask import Flask, redirect, request, session, render_template_string
-from pymongo import MongoClient
+from discord import TextStyle
+from flask import Flask, redirect, render_template_string, request, session
 import requests
+from pymongo import MongoClient, ReturnDocument
 
-# ==========================================
-# 1. إعدادات البيئة وقاعدة البيانات MongoDB
-# ==========================================
-TOKEN = os.getenv("TOKEN")
-MONGO_URI = os.getenv("MONGO_URI")
-CLIENT_ID = os.getenv("CLIENT_ID")
-CLIENT_SECRET = os.getenv("CLIENT_SECRET")
-REDIRECT_URI = os.getenv("REDIRECT_URI", "https://t31.onrender.com/callback")
-SECRET_KEY = os.getenv("SECRET_KEY", "change_this_secret_key")
-
-DEFAULT_MAP_COLORS = {
-    "ماب السرقة": [
-        {"label": "لون النيون", "value": "لون النيون", "emoji": "💡"}
-    ],
-    "ماب النط": [
-        {"label": "لون البارتي", "value": "لون البارتي", "emoji": "🎉"},
-        {"label": "لون الهلاوين", "value": "لون الهلاوين", "emoji": "🎃"},
-        {"label": "لون الرينبو", "value": "لون الرينبو", "emoji": "🌈"},
-        {"label": "لون الراديو اكتف", "value": "لون الراديو اكتف", "emoji": "☢️"},
-    ],
-}
+TOKEN = os.environ.get("TOKEN", "").strip()
+CLIENT_ID = os.environ.get("CLIENT_ID", "").strip()
+CLIENT_SECRET = os.environ.get("CLIENT_SECRET", "").strip()
+REDIRECT_URI = os.environ.get("REDIRECT_URI", "").strip()
+SECRET_KEY = os.environ.get("SECRET_KEY", "t31-secret-key-change-me").strip()
+MONGO_URI = os.environ.get("MONGO_URI", "").strip()
 
 DEFAULT_MODALS = {
     "وسيط": {
         "q1": "وش بتاخذ؟",
         "q2": "وش بتعطي؟",
-        "q3": "يوزر الطرف الثاني بالديسكورد",
-        "q4": "التيب او الهديه/غير إلزامي",
+        "q3": "يوزر الطرف الثاني",
+        "q4": "التيب او الهدية",
     },
     "تطوير": {
         "q1": "اكتب وش تبي اطور",
@@ -61,77 +47,154 @@ DEFAULT_MODALS = {
     },
 }
 
+DEFAULT_MAP_COLORS = {
+    "ماب النط": [
+        {"label": "أزرق فاتح", "value": "أزرق فاتح", "emoji": "🩵"},
+        {"label": "أزرق غامق", "value": "أزرق غامق", "emoji": "💙"},
+        {"label": "سماوي", "value": "سماوي", "emoji": "🌊"},
+        {"label": "كحلي", "value": "كحلي", "emoji": "🌌"},
+        {"label": "وردي", "value": "وردي", "emoji": "🩷"},
+        {"label": "بنفسجي", "value": "بنفسجي", "emoji": "💜"},
+        {"label": "أحمر", "value": "أحمر", "emoji": "❤️"},
+        {"label": "برتقالي", "value": "برتقالي", "emoji": "🧡"},
+        {"label": "أصفر", "value": "أصفر", "emoji": "💛"},
+        {"label": "أخضر", "value": "أخضر", "emoji": "💚"},
+        {"label": "نعناعي", "value": "نعناعي", "emoji": "🌿"},
+        {"label": "فيروزي", "value": "فيروزي", "emoji": "💎"},
+        {"label": "أبيض", "value": "أبيض", "emoji": "🤍"},
+        {"label": "أسود", "value": "أسود", "emoji": "🖤"},
+        {"label": "رمادي", "value": "رمادي", "emoji": "🩶"},
+        {"label": "بني", "value": "بني", "emoji": "🤎"},
+        {"label": "ذهبي", "value": "ذهبي", "emoji": "🥇"},
+    ],
+    "ماب السرقة": [
+        {"label": "أزرق فاتح", "value": "أزرق فاتح", "emoji": "🩵"},
+        {"label": "أزرق غامق", "value": "أزرق غامق", "emoji": "💙"},
+        {"label": "سماوي", "value": "سماوي", "emoji": "🌊"},
+        {"label": "كحلي", "value": "كحلي", "emoji": "🌌"},
+        {"label": "وردي", "value": "وردي", "emoji": "🩷"},
+        {"label": "بنفسجي", "value": "بنفسجي", "emoji": "💜"},
+        {"label": "أحمر", "value": "أحمر", "emoji": "❤️"},
+        {"label": "برتقالي", "value": "برتقالي", "emoji": "🧡"},
+        {"label": "أصفر", "value": "أصفر", "emoji": "💛"},
+        {"label": "أخضر", "value": "أخضر", "emoji": "💚"},
+        {"label": "نعناعي", "value": "نعناعي", "emoji": "🌿"},
+        {"label": "فيروزي", "value": "فيروزي", "emoji": "💎"},
+        {"label": "أبيض", "value": "أبيض", "emoji": "🤍"},
+        {"label": "أسود", "value": "أسود", "emoji": "🖤"},
+        {"label": "رمادي", "value": "رمادي", "emoji": "🩶"},
+        {"label": "بني", "value": "بني", "emoji": "🤎"},
+        {"label": "ذهبي", "value": "ذهبي", "emoji": "🥇"},
+    ],
+}
+
 DEFAULT_ALIASES = {
-    "ban": "حظر,باند",
-    "unban": "فك_حظر",
-    "kick": "طرد",
-    "timeout": "تايم,ميوت",
-    "untimeout": "فك_تايم,فك_ميوت",
-    "warn": "تحذير,انذار",
-    "warnings": "تحذيرات",
+    "ban": "حظر, باند",
+    "unban": "فك_حظر, فك_باند",
+    "kick": "طرد, ابعاد",
+    "timeout": "تايم_اوت, اسكات",
+    "untimeout": "فك_تايم_اوت, فك_اسكات",
+    "warn": "تحذير, انذار",
+    "warnings": "تحذيرات, انذارات",
     "clearwarnings": "مسح_تحذيرات",
-    "clear": "مسح",
-    "lock": "قفل",
-    "unlock": "فتح",
-    "slowmode": "سلو,بطيء",
-    "role": "رتبة,رول",
-    "nick": "اسم,لقب",
-    "say": "قول",
-    "embed": "ايمبد",
-    "giveaway": "قيف,قيف_اواي",
-    "reroll": "اعادة_سحب",
+    "clear": "مسح, كلير",
+    "lock": "قفل, لوك",
+    "unlock": "فتح, انلوك",
+    "slowmode": "بطيء, سلومود",
+    "role": "رتبة, رول",
+    "nick": "اسم, نك",
+    "say": "قل, اكتب",
+    "embed": "امبد",
+    "giveaway": "قيف_اواي, قيفاواي",
+    "reroll": "اعادة_سحب, ريرول",
     "gend": "انهاء_قيف",
-    "rank": "رانك,مستوى",
-    "voice": "فويس",
+    "rank": "مستواي, رانك",
+    "voice": "فويس, صوتي",
+    "move": "نقل, سحب",
+    "moveme": "انقلني, اسحبني",
+    "vkick": "طرد_صوتي, فصل",
+    "mute": "ميوت, اسكات_كتابي",
+    "unmute": "فك_ميوت",
+    "vmute": "اسكات_صوتي",
+    "vunmute": "فك_اسكات_صوتي",
+    "prison": "سجن",
+    "unprison": "فك_سجن",
+    "temprole": "رتبة_مؤقتة",
+    "temproles": "رتب_مؤقتة",
+    "remtemprole": "ازالة_مؤقتة",
+    "modlist": "قائمة_العقوبات",
+    "rar": "ازالة_الرتب",
+    "backup": "نسخة_احتياطية",
+    "restore": "استرجاع_نسخة",
+    "roulette": "روليت",
+    "ttt": "اكس_او, xo",
+    "mafia": "مافيا",
+    "hideandseek": "غميضة",
+}
+
+ALL_MANAGED_COMMANDS = [
+    "ban", "unban", "kick", "clear", "timeout", "untimeout",
+    "move", "moveme", "vkick", "setnickname", "role",
+    "mute_text", "unmute_text", "prison", "unprison",
+    "mute_voice", "unmute_voice", "lock", "unlock",
+    "warn_add", "warn_remove", "warn_list",
+    "temprole_add", "temprole_list", "temprole_remove",
+    "slowmode", "modlist", "rar",
+]
+
+DEFAULT_PANEL_ITEM = {
+    "id": "main",
+    "name": "البنل الرئيسي",
+    "title": "🎫 نظام التذاكر المتكامل",
+    "description": "اختر الخدمة المطلوبة من القائمة بالأسفل لفتح تذكرة جديدة وتعبئة البيانات.",
+    "color": "#6A0DAD",
+    "image_url": "",
+    "style": "dropdown",  # dropdown or buttons
+    "max_per_user": 3,
+    "transcript_channel_id": 0,
+    "allow_claim": True,
+    "allow_close": True,
+    "categories": ["وسيط", "تطوير", "ألوان", "دعم"],
+    "role_ids": {"وسيط": 0, "تطوير": 0, "ألوان": 0, "دعم": 0},
+    "category_ids": {"وسيط": 0, "تطوير": 0, "ألوان": 0, "دعم": 0},
+    "counter": 0,
+    "sent_channel_id": 0,
+    "sent_message_id": 0,
 }
 
 DEFAULT_CONFIG = {
     "prefix": "!",
     "mod_log_channel_id": 0,
-    "vouches_channel_id": 1555521230419922974,
-    "level_channel_id": 1578072614964953251,
-    "create_vc_id": 1578156269838008360,
+    "mod_log_color": "#8A43F9",
+    "moderation_enabled": True,
+    "vouches_channel_id": 0,
+    "level_channel_id": 0,
+    "create_vc_id": 0,
     "panel": {
-        "title": "نحن هنا لخدمتك",
-        "description": (
-            "يرجى اختيار نوع طلبك من القائمة أدناه، ثم أجب على الأسئلة المطلوبة"
-            " وسيتم إنشاء التذكرة تلقائياً."
-        ),
-        "color": "#6A0DAD",
+        "title": DEFAULT_PANEL_ITEM["title"],
+        "description": DEFAULT_PANEL_ITEM["description"],
+        "color": DEFAULT_PANEL_ITEM["color"],
     },
-    "role_ids": {
-        "وسيط": 1555673464470376479,
-        "تطوير": 1561565278045736970,
-        "دعم": 1555335120582344784,
-        "ألوان": 1562309878695985272,
-    },
-    "category_ids": {
-        "وسيط": 1555679947467784212,
-        "تطوير": 1556375365314945024,
-        "ألوان": 1576555193233969294,
-        "دعم": 1556375191980998698,
-    },
-    "map_colors": {
-        "ماب السرقة": list(DEFAULT_MAP_COLORS["ماب السرقة"]),
-        "ماب النط": list(DEFAULT_MAP_COLORS["ماب النط"]),
-    },
-    "modals": {
-        k: dict(v) for k, v in DEFAULT_MODALS.items()
-    },
+    "ticket_panels": [copy.deepcopy(DEFAULT_PANEL_ITEM)],
+    "modals": DEFAULT_MODALS,
+    "role_ids": {"وسيط": 0, "تطوير": 0, "ألوان": 0, "دعم": 0},
+    "category_ids": {"وسيط": 0, "تطوير": 0, "ألوان": 0, "دعم": 0},
+    "map_colors": DEFAULT_MAP_COLORS,
     "welcome": {
         "enabled": True,
         "channel_id": 0,
         "auto_role_id": 0,
-        "message": "أهلاً بك {user} في سيرفر **{server}**! أنت العضو رقم `#{count}`.",
+        "message": "أهلاً بك {user} في **{server}**! نحن الآن `{count}` أعضاء 🎉",
     },
     "levels": {
         "text_xp": 5,
         "voice_xp_per_min": 5,
-        "level_up_msg": "مبروك {user} لقد وصلت الى المستوى {level} 🎉",
+        "level_up_msg": "🎉 مبروك {user}، وصلت إلى المستوى **{level}** في **{server}**!",
     },
     "level_roles": {},
-    "custom_aliases": dict(DEFAULT_ALIASES),
+    "custom_aliases": DEFAULT_ALIASES,
     "auto_replies": {},
+    "disabled_commands": [],
     "security": {
         "anti_nuke_enabled": True,
         "anti_nuke_action": "ban",
@@ -142,112 +205,195 @@ DEFAULT_CONFIG = {
         "anti_raid_enabled": True,
         "join_limit": 6,
         "anti_link_enabled": False,
+        "anti_invite_enabled": False,
+        "anti_spam_enabled": False,
+        "anti_repeat_enabled": False,
+        "anti_badwords_enabled": False,
+        "badwords_list": [],
+        "anti_mass_mention_enabled": False,
+        "anti_mass_emoji_enabled": False,
+        "anti_mass_lines_enabled": False,
+        "anti_headers_enabled": False,
+        "ignored_automod_channels": [],
         "whitelist_ids": [],
     },
+    "reports": {
+        "enabled": True,
+        "allow_users": True,
+        "allow_messages": True,
+        "channel_id": 0,
+        "status_channel_id": 0,
+        "mention_role_ids": [],
+        "cooldown_enabled": True,
+        "cooldown_minutes": 5,
+        "accept_role_id": 0,
+        "reject_role_id": 0,
+        "anonymous_reporter": False,
+        "require_reject_reason": True,
+        "staff_role_ids": [],
+        "blocked_role_ids": [],
+    },
+    "reaction_roles": [],
+    "automations": [],
+    "applications": [],
 }
 
 mongo_client = None
-config_col = None
+db = None
+configs_col = None
 levels_col = None
 warns_col = None
+temproles_col = None
+backups_col = None
+custom_embeds_col = None
 counters_col = None
+reports_col = None
 
 if MONGO_URI:
-    mongo_client = MongoClient(MONGO_URI)
-    db = mongo_client["t31_bot_db"]
-    config_col = db["guild_configs"]
-    levels_col = db["user_levels"]
-    warns_col = db["user_warnings"]
-    counters_col = db["ticket_counters"]
+    try:
+        mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
+        mongo_client.admin.command("ping")
+        db = mongo_client["t31_bot_db"]
+        configs_col = db["guild_configs"]
+        levels_col = db["user_levels"]
+        warns_col = db["user_warnings"]
+        temproles_col = db["temp_roles"]
+        backups_col = db["server_backups"]
+        custom_embeds_col = db["custom_embeds"]
+        counters_col = db["ticket_counters"]
+        reports_col = db["reports_log"]
+        print("Connected to MongoDB Atlas successfully.")
+    except Exception as e:
+        print(f"MongoDB connection error: {e}")
+        mongo_client = None
+
+memory_configs = {}
+user_levels = {}
+active_temp_vcs = {}
+voice_timers = {}
+trade_confirmations = {}
+ticket_trade_parties = {}
+action_tracker = defaultdict(lambda: defaultdict(deque))
+join_tracker = defaultdict(deque)
+message_history = defaultdict(lambda: defaultdict(deque))
+active_giveaways = {}
+report_cooldowns = {}
+active_games = {}
 
 
-def deep_copy_default() -> dict:
-    return {
-        "prefix": DEFAULT_CONFIG["prefix"],
-        "mod_log_channel_id": DEFAULT_CONFIG["mod_log_channel_id"],
-        "vouches_channel_id": DEFAULT_CONFIG["vouches_channel_id"],
-        "level_channel_id": DEFAULT_CONFIG["level_channel_id"],
-        "create_vc_id": DEFAULT_CONFIG["create_vc_id"],
-        "panel": dict(DEFAULT_CONFIG["panel"]),
-        "role_ids": dict(DEFAULT_CONFIG["role_ids"]),
-        "category_ids": dict(DEFAULT_CONFIG["category_ids"]),
-        "map_colors": {
-            "ماب السرقة": [dict(x) for x in DEFAULT_MAP_COLORS["ماب السرقة"]],
-            "ماب النط": [dict(x) for x in DEFAULT_MAP_COLORS["ماب النط"]],
-        },
-        "modals": {k: dict(v) for k, v in DEFAULT_MODALS.items()},
-        "welcome": dict(DEFAULT_CONFIG["welcome"]),
-        "levels": dict(DEFAULT_CONFIG["levels"]),
-        "level_roles": dict(DEFAULT_CONFIG["level_roles"]),
-        "custom_aliases": dict(DEFAULT_ALIASES),
-        "auto_replies": {},
-        "security": {
-            **DEFAULT_CONFIG["security"],
-            "whitelist_ids": [],
-        },
-    }
+def deep_copy_default():
+    return copy.deepcopy(DEFAULT_CONFIG)
+
+
+def _merge_dict(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    if not isinstance(override, dict):
+        return out
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge_dict(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
 
 
 def get_guild_config(guild_id: int) -> dict:
-    cfg = deep_copy_default()
-    if config_col is not None:
-        saved = config_col.find_one({"_id": str(guild_id)})
-        if saved:
-            for k, v in saved.items():
-                if k == "_id":
-                    continue
-                if isinstance(v, dict) and isinstance(cfg.get(k), dict):
-                    for sub_k, sub_v in v.items():
-                        if isinstance(sub_v, dict) and isinstance(cfg[k].get(sub_k), dict):
-                            cfg[k][sub_k].update(sub_v)
-                        else:
-                            cfg[k][sub_k] = sub_v
-                else:
-                    cfg[k] = v
-    return cfg
+    gid = str(guild_id)
+    doc = None
+    if configs_col is not None:
+        try:
+            doc = configs_col.find_one({"_id": gid})
+        except Exception as e:
+            print(f"get_guild_config error: {e}")
+    if doc:
+        raw = {k: v for k, v in doc.items() if k != "_id"}
+        merged = _merge_dict(DEFAULT_CONFIG, raw)
+        if not merged.get("ticket_panels"):
+            p = copy.deepcopy(DEFAULT_PANEL_ITEM)
+            p["title"] = merged["panel"].get("title", p["title"])
+            p["description"] = merged["panel"].get("description", p["description"])
+            p["color"] = merged["panel"].get("color", p["color"])
+            p["role_ids"] = copy.deepcopy(merged.get("role_ids", p["role_ids"]))
+            p["category_ids"] = copy.deepcopy(merged.get("category_ids", p["category_ids"]))
+            merged["ticket_panels"] = [p]
+        memory_configs[gid] = merged
+        return copy.deepcopy(merged)
+    if gid not in memory_configs:
+        memory_configs[gid] = deep_copy_default()
+    return copy.deepcopy(memory_configs[gid])
 
 
-def save_guild_config(guild_id: int, new_data: dict):
-    if config_col is None:
-        return
-    current = get_guild_config(guild_id)
-    for k, v in new_data.items():
-        if isinstance(v, dict) and isinstance(current.get(k), dict):
-            current[k].update(v)
-        else:
-            current[k] = v
-    config_col.update_one({"_id": str(guild_id)}, {"$set": current}, upsert=True)
+def save_guild_config(guild_id: int, new_config: dict):
+    gid = str(guild_id)
+    merged = _merge_dict(DEFAULT_CONFIG, new_config)
+    if merged.get("ticket_panels"):
+        first_p = merged["ticket_panels"][0]
+        merged["panel"] = {
+            "title": first_p.get("title", DEFAULT_CONFIG["panel"]["title"]),
+            "description": first_p.get("description", DEFAULT_CONFIG["panel"]["description"]),
+            "color": first_p.get("color", DEFAULT_CONFIG["panel"]["color"]),
+        }
+        merged["role_ids"] = _merge_dict(DEFAULT_CONFIG["role_ids"], first_p.get("role_ids", {}))
+        merged["category_ids"] = _merge_dict(DEFAULT_CONFIG["category_ids"], first_p.get("category_ids", {}))
+    memory_configs[gid] = copy.deepcopy(merged)
+    if configs_col is not None:
+        try:
+            payload = copy.deepcopy(merged)
+            payload["_id"] = gid
+            configs_col.replace_one({"_id": gid}, payload, upsert=True)
+        except Exception as e:
+            print(f"save_guild_config error: {e}")
 
 
-def get_next_ticket_number(guild_id: int, section: str) -> int:
+def get_next_ticket_number(guild_id: int, section_name: str, panel_id: str = "main") -> int:
     if counters_col is not None:
-        doc_id = f"{guild_id}_{section}"
-        res = counters_col.find_one_and_update(
-            {"_id": doc_id},
-            {"$inc": {"seq": 1}},
-            upsert=True,
-            return_document=True,
-        )
-        return int(res.get("seq", 1))
-    return 1
+        try:
+            doc = counters_col.find_one_and_update(
+                {"_id": f"{guild_id}_{panel_id}_{section_name}"},
+                {"$inc": {"seq": 1}},
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+            return int(doc.get("seq", 1))
+        except Exception:
+            pass
+    cfg = get_guild_config(guild_id)
+    for p in cfg.get("ticket_panels", []):
+        if p.get("id") == panel_id:
+            p["counter"] = int(p.get("counter", 0)) + 1
+            save_guild_config(guild_id, cfg)
+            return p["counter"]
+    return random.randint(1, 999)
 
 
 def get_user_level_data(guild_id: int, user_id: int) -> dict:
+    key = f"{guild_id}_{user_id}"
     if levels_col is not None:
-        doc = levels_col.find_one({"_id": f"{guild_id}_{user_id}"})
-        if doc:
-            return {"xp": int(doc.get("xp", 0)), "level": int(doc.get("level", 0))}
-    return user_levels.get(user_id, {"xp": 0, "level": 0})
+        try:
+            doc = levels_col.find_one({"_id": key})
+            if doc:
+                data = {"xp": int(doc.get("xp", 0)), "level": int(doc.get("level", 1))}
+                user_levels[key] = data
+                return dict(data)
+        except Exception:
+            pass
+    if key not in user_levels:
+        user_levels[key] = {"xp": 0, "level": 1}
+    return dict(user_levels[key])
 
 
 def save_user_level_data(guild_id: int, user_id: int, xp: int, level: int):
-    user_levels[user_id] = {"xp": xp, "level": level}
+    key = f"{guild_id}_{user_id}"
+    user_levels[key] = {"xp": xp, "level": level}
     if levels_col is not None:
-        levels_col.update_one(
-            {"_id": f"{guild_id}_{user_id}"},
-            {"$set": {"xp": xp, "level": level}},
-            upsert=True,
-        )
+        try:
+            levels_col.update_one(
+                {"_id": key},
+                {"$set": {"guild_id": str(guild_id), "user_id": str(user_id), "xp": xp, "level": level}},
+                upsert=True,
+            )
+        except Exception:
+            pass
 
 
 def get_dynamic_prefix(bot_instance, message: discord.Message):
@@ -256,13 +402,19 @@ def get_dynamic_prefix(bot_instance, message: discord.Message):
     return get_guild_config(message.guild.id).get("prefix", "!") or "!"
 
 
-def parse_duration(duration_str: str) -> int | None:
-    match = re.fullmatch(r"(\d+)([smhd])", duration_str.strip().lower())
-    if not match:
+def parse_duration(dur_str: str):
+    if not dur_str:
         return None
-    val = int(match.group(1))
-    unit = match.group(2)
-    return val * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+    s = dur_str.strip().lower()
+    if s.isdigit():
+        return int(s)
+    m = re.match(r"^(\d+)\s*([smhdw])$", s)
+    if not m:
+        return None
+    val = int(m.group(1))
+    unit = m.group(2)
+    mult = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+    return val * mult[unit]
 
 
 def parse_hex_color(hex_str: str, default=0x6A0DAD) -> discord.Color:
@@ -273,29 +425,51 @@ def parse_hex_color(hex_str: str, default=0x6A0DAD) -> discord.Color:
         return discord.Color(default)
 
 
+def is_command_enabled(guild_id: int, cmd_key: str) -> bool:
+    cfg = get_guild_config(guild_id)
+    if cmd_key in (cfg.get("disabled_commands") or []):
+        return False
+    return True
+
+
+def format_placeholders(template: str, member: discord.Member, guild: discord.Guild, extra: dict = None) -> str:
+    txt = str(template or "")
+    replacements = {
+        "{user}": member.mention if member else "",
+        "[user]": member.mention if member else "",
+        "{username}": member.name if member else "",
+        "[userName]": member.name if member else "",
+        "[globalName]": (member.global_name or member.name) if member else "",
+        "[displayName]": member.display_name if member else "",
+        "[userId]": str(member.id) if member else "",
+        "{server}": guild.name if guild else "",
+        "{count}": str(guild.member_count) if guild else "0",
+    }
+    if extra:
+        for k, v in extra.items():
+            replacements[str(k)] = str(v)
+    for k, v in replacements.items():
+        txt = txt.replace(k, v)
+    return txt
+
+
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 intents.voice_states = True
+intents.reactions = True
 
-bot = commands.Bot(command_prefix=get_dynamic_prefix, intents=intents, help_command=None)
-
-trade_confirmations = {}
-ticket_trade_parties = {}
-user_levels = {}
-active_temp_vcs = {}
-voice_timers = {}
-action_tracker = defaultdict(lambda: defaultdict(deque))
-join_tracker = defaultdict(deque)
-active_giveaways = {}
-async def send_mod_log(guild: discord.Guild, title: str, description: str, color=discord.Color.orange()):
+bot = commands.Bot(command_prefix=get_dynamic_prefix, intents=intents, help_command=None)async def send_mod_log(guild: discord.Guild, title: str, description: str, color=None):
     cfg = get_guild_config(guild.id)
+    if not cfg.get("moderation_enabled", True):
+        return
     log_id = int(cfg.get("mod_log_channel_id") or 0)
     if not log_id:
         return
     ch = guild.get_channel(log_id)
     if isinstance(ch, discord.TextChannel):
-        embed = discord.Embed(title=title, description=description, color=color, timestamp=discord.utils.utcnow())
+        c = color if color is not None else parse_hex_color(cfg.get("mod_log_color", "#8A43F9"), 0x8A43F9)
+        embed = discord.Embed(title=title, description=description, color=c, timestamp=discord.utils.utcnow())
         try:
             await ch.send(embed=embed)
         except Exception:
@@ -364,6 +538,55 @@ async def fetch_recent_audit_actor(guild: discord.Guild, audit_action: discord.A
     return None
 
 
+async def run_automations(guild: discord.Guild, event_type: str, member: discord.Member = None, channel: discord.abc.GuildChannel = None, message: discord.Message = None):
+    cfg = get_guild_config(guild.id)
+    for rule in (cfg.get("automations") or []):
+        if not rule.get("enabled", True):
+            continue
+        if rule.get("event") != event_type:
+            continue
+        cond_channels = [int(x) for x in (rule.get("channel_ids") or []) if str(x).isdigit()]
+        target_ch = channel or (message.channel if message else None)
+        if cond_channels and target_ch and target_ch.id not in cond_channels:
+            continue
+        if event_type == "message_contains":
+            kw = (rule.get("keyword") or "").strip().lower()
+            if not kw or not message or kw not in message.content.lower():
+                continue
+        action = rule.get("action", "send_message")
+        out_ch_id = int(rule.get("output_channel_id") or (target_ch.id if target_ch else 0))
+        out_ch = guild.get_channel(out_ch_id) if out_ch_id else target_ch
+        text = format_placeholders(rule.get("text", ""), member or (message.author if message else None), guild)
+        if action == "send_message" and isinstance(out_ch, discord.TextChannel) and text:
+            try:
+                await out_ch.send(text)
+            except Exception:
+                pass
+        elif action == "send_embed" and isinstance(out_ch, discord.TextChannel):
+            emb = discord.Embed(
+                title=format_placeholders(rule.get("embed_title", "إشعار آلي"), member, guild),
+                description=text or "تم تنفيذ الإجراء الآلي.",
+                color=parse_hex_color(rule.get("embed_color", "#8A43F9")),
+            )
+            try:
+                await out_ch.send(embed=emb)
+            except Exception:
+                pass
+        elif action == "add_role" and member:
+            rid = int(rule.get("role_id") or 0)
+            role = guild.get_role(rid) if rid else None
+            if role:
+                try:
+                    await member.add_roles(role, reason="Automation rule")
+                except Exception:
+                    pass
+        elif action == "delete_message" and message:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+
+
 @bot.event
 async def on_command_error(ctx: commands.Context, error):
     if isinstance(error, commands.MissingPermissions):
@@ -380,6 +603,266 @@ async def on_command_error(ctx: commands.Context, error):
         print(f"Command error: {error}")
 
 
+# ---------- نظام البلاغات (Reports System) ----------
+class RejectReportModal(Modal, title="سبب رفض البلاغ"):
+    def __init__(self, report_id: str, reporter_id: int, target_text: str, reason_text: str, status_ch_id: int, reject_role_id: int):
+        super().__init__()
+        self.report_id = report_id
+        self.reporter_id = reporter_id
+        self.target_text = target_text
+        self.reason_text = reason_text
+        self.status_ch_id = status_ch_id
+        self.reject_role_id = reject_role_id
+        self.reject_reason = TextInput(label="اكتب سبب الرفض", style=TextStyle.paragraph, required=True, max_length=300)
+        self.add_item(self.reject_reason)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if self.reject_role_id:
+            mem = guild.get_member(self.reporter_id)
+            rr = guild.get_role(int(self.reject_role_id))
+            if mem and rr:
+                try:
+                    await mem.add_roles(rr, reason="Report rejected")
+                except Exception:
+                    pass
+        if interaction.message and interaction.message.embeds:
+            emb = interaction.message.embeds[0]
+            emb.color = discord.Color.red()
+            emb.add_field(name="❌ الحالة", value=f"مرفوض بواسطة {interaction.user.mention}\n**السبب:** {self.reject_reason.value}", inline=False)
+            await interaction.message.edit(embed=emb, view=None)
+        if self.status_ch_id:
+            sch = guild.get_channel(int(self.status_ch_id))
+            if isinstance(sch, discord.TextChannel):
+                await sch.send(embed=discord.Embed(
+                    title="❌ تم رفض بلاغ",
+                    description=f"**المُبلّغ عليه:** {self.target_text}\n**السبب الأصلي:** {self.reason_text}\n**سبب الرفض:** {self.reject_reason.value}\n**بواسطة:** {interaction.user.mention}",
+                    color=discord.Color.red(),
+                ))
+        await interaction.response.send_message("✅ تم رفض البلاغ وتحديث الحالة.", ephemeral=True)
+
+
+class ReportActionView(View):
+    def __init__(self, report_id: str, reporter_id: int, target_text: str, reason_text: str):
+        super().__init__(timeout=None)
+        self.report_id = report_id
+        self.reporter_id = reporter_id
+        self.target_text = target_text
+        self.reason_text = reason_text
+
+    def _can_review(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.guild_permissions.moderate_members or interaction.user.guild_permissions.administrator:
+            return True
+        cfg = get_guild_config(interaction.guild.id).get("reports", {})
+        staff_ids = [int(x) for x in (cfg.get("staff_role_ids") or []) if str(x).isdigit()]
+        return any(r.id in staff_ids for r in interaction.user.roles)
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.green, custom_id="rep_accept")
+    async def accept_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._can_review(interaction):
+            return await interaction.response.send_message("❌ ليس لديك صلاحية مراجعة البلاغات.", ephemeral=True)
+        cfg = get_guild_config(interaction.guild.id).get("reports", {})
+        acc_role_id = int(cfg.get("accept_role_id") or 0)
+        if acc_role_id:
+            mem = interaction.guild.get_member(self.reporter_id)
+            ar = interaction.guild.get_role(acc_role_id)
+            if mem and ar:
+                try:
+                    await mem.add_roles(ar, reason="Report accepted")
+                except Exception:
+                    pass
+        if interaction.message and interaction.message.embeds:
+            emb = interaction.message.embeds[0]
+            emb.color = discord.Color.green()
+            emb.add_field(name="✅ الحالة", value=f"مقبول بواسطة {interaction.user.mention}", inline=False)
+            await interaction.message.edit(embed=emb, view=None)
+        status_ch_id = int(cfg.get("status_channel_id") or 0)
+        if status_ch_id:
+            sch = interaction.guild.get_channel(status_ch_id)
+            if isinstance(sch, discord.TextChannel):
+                await sch.send(embed=discord.Embed(
+                    title="✅ تم قبول بلاغ",
+                    description=f"**المُبلّغ عليه:** {self.target_text}\n**السبب:** {self.reason_text}\n**بواسطة:** {interaction.user.mention}",
+                    color=discord.Color.green(),
+                ))
+        await interaction.response.send_message("✅ تم قبول البلاغ.", ephemeral=True)
+
+    @discord.ui.button(label="Reject", style=discord.ButtonStyle.red, custom_id="rep_reject")
+    async def reject_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._can_review(interaction):
+            return await interaction.response.send_message("❌ ليس لديك صلاحية مراجعة البلاغات.", ephemeral=True)
+        cfg = get_guild_config(interaction.guild.id).get("reports", {})
+        status_ch_id = int(cfg.get("status_channel_id") or 0)
+        reject_role_id = int(cfg.get("reject_role_id") or 0)
+        if cfg.get("require_reject_reason", True):
+            await interaction.response.send_modal(RejectReportModal(self.report_id, self.reporter_id, self.target_text, self.reason_text, status_ch_id, reject_role_id))
+        else:
+            if reject_role_id:
+                mem = interaction.guild.get_member(self.reporter_id)
+                rr = interaction.guild.get_role(reject_role_id)
+                if mem and rr:
+                    try:
+                        await mem.add_roles(rr, reason="Report rejected")
+                    except Exception:
+                        pass
+            if interaction.message and interaction.message.embeds:
+                emb = interaction.message.embeds[0]
+                emb.color = discord.Color.red()
+                emb.add_field(name="❌ الحالة", value=f"مرفوض بواسطة {interaction.user.mention}", inline=False)
+                await interaction.message.edit(embed=emb, view=None)
+            await interaction.response.send_message("✅ تم رفض البلاغ.", ephemeral=True)
+
+    @discord.ui.button(label="Ignore", style=discord.ButtonStyle.secondary, custom_id="rep_ignore")
+    async def ignore_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._can_review(interaction):
+            return await interaction.response.send_message("❌ ليس لديك صلاحية مراجعة البلاغات.", ephemeral=True)
+        if interaction.message:
+            await interaction.message.edit(view=None)
+        await interaction.response.send_message("🔕 تم تجاهل البلاغ.", ephemeral=True)
+
+
+async def submit_report(interaction: discord.Interaction, target_label: str, reason: str, extra_info: str = ""):
+    guild = interaction.guild
+    rep_cfg = get_guild_config(guild.id).get("reports", {})
+    if not rep_cfg.get("enabled", True):
+        return await interaction.response.send_message("❌ نظام البلاغات معطّل حالياً.", ephemeral=True)
+
+    blocked_ids = [int(x) for x in (rep_cfg.get("blocked_role_ids") or []) if str(x).isdigit()]
+    if any(r.id in blocked_ids for r in interaction.user.roles):
+        return await interaction.response.send_message("🚫 غير مسموح لك بإرسال بلاغات.", ephemeral=True)
+
+    if rep_cfg.get("cooldown_enabled", True):
+        cd_mins = int(rep_cfg.get("cooldown_minutes") or 5)
+        key = f"{guild.id}_{interaction.user.id}"
+        last_t = report_cooldowns.get(key, 0)
+        rem = (last_t + cd_mins * 60) - time.time()
+        if rem > 0:
+            return await interaction.response.send_message(f"⏳ يرجى الانتظار `{int(rem // 60) + 1}` دقيقة قبل إرسال بلاغ آخر.", ephemeral=True)
+        report_cooldowns[key] = time.time()
+
+    ch_id = int(rep_cfg.get("channel_id") or 0)
+    ch = guild.get_channel(ch_id) if ch_id else None
+    if not isinstance(ch, discord.TextChannel):
+        return await interaction.response.send_message("⚠️ لم يتم تحديد روم البلاغات في الداش بورد.", ephemeral=True)
+
+    rep_id = f"{guild.id}_{int(time.time())}_{random.randint(100,999)}"
+    reporter_display = "مخفي (Anonymous)" if rep_cfg.get("anonymous_reporter", False) else f"{interaction.user.mention} (`{interaction.user.id}`)"
+    mentions = " ".join(f"<@&{int(rid)}>" for rid in (rep_cfg.get("mention_role_ids") or []) if str(rid).isdigit())
+
+    embed = discord.Embed(title="🚨 بلاغ جديد", color=discord.Color.orange(), timestamp=discord.utils.utcnow())
+    embed.add_field(name="المُبلِّغ", value=reporter_display, inline=False)
+    embed.add_field(name="المُبلَّغ عليه", value=target_label, inline=False)
+    embed.add_field(name="السبب", value=reason, inline=False)
+    if extra_info:
+        embed.add_field(name="تفاصيل إضافية", value=extra_info[:1000], inline=False)
+
+    view = ReportActionView(rep_id, interaction.user.id, target_label, reason)
+    await ch.send(content=mentions or None, embed=embed, view=view)
+    if reports_col is not None:
+        try:
+            reports_col.insert_one({"_id": rep_id, "guild_id": str(guild.id), "reporter_id": str(interaction.user.id), "target": target_label, "reason": reason, "ts": int(time.time())})
+        except Exception:
+            pass
+    await interaction.response.send_message("✅ تم إرسال بلاغك إلى الإدارة بنجاح.", ephemeral=True)
+
+
+class ReportCommandModal(Modal, title="تقديم بلاغ"):
+    def __init__(self, target_str: str):
+        super().__init__()
+        self.target_str = target_str
+        self.reason_input = TextInput(label="سبب البلاغ", style=TextStyle.paragraph, required=True, max_length=500)
+        self.add_item(self.reason_input)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await submit_report(interaction, self.target_str, self.reason_input.value)
+
+
+@bot.tree.command(name="report", description="الإبلاغ عن عضو أو مخالفة")
+@discord.app_commands.describe(member="العضو المراد الإبلاغ عنه (اختياري)", reason="سبب البلاغ (اختياري)")
+async def slash_report(interaction: discord.Interaction, member: discord.Member = None, reason: str = None):
+    rep_cfg = get_guild_config(interaction.guild.id).get("reports", {})
+    if member and not rep_cfg.get("allow_users", True):
+        return await interaction.response.send_message("❌ الإبلاغ عن الأعضاء معطّل.", ephemeral=True)
+    target_txt = f"{member.mention} (`{member.id}`)" if member else f"مخالفة في {interaction.channel.mention}"
+    if reason:
+        await submit_report(interaction, target_txt, reason)
+    else:
+        await interaction.response.send_modal(ReportCommandModal(target_txt))
+
+
+@bot.tree.context_menu(name="Report Message")
+async def ctx_report_message(interaction: discord.Interaction, message: discord.Message):
+    rep_cfg = get_guild_config(interaction.guild.id).get("reports", {})
+    if not rep_cfg.get("allow_messages", True):
+        return await interaction.response.send_message("❌ الإبلاغ عن الرسائل معطّل.", ephemeral=True)
+    target_txt = f"رسالة من {message.author.mention} في {message.channel.mention}"
+    extra = f"**الرسالة:** {message.content[:500] or '[مرفق/إمبد]'}\n**رابط الرسالة:** {message.jump_url}"
+    await submit_report(interaction, target_txt, "بلاغ على رسالة", extra)
+
+
+# ---------- التقديمات (Applications) ----------
+class ApplicationFormModal(Modal):
+    def __init__(self, app_cfg: dict):
+        super().__init__(title=str(app_cfg.get("name", "تقديم"))[:45])
+        self.app_cfg = app_cfg
+        self.inputs = []
+        for q in (app_cfg.get("questions") or [])[:5]:
+            ti = TextInput(label=str(q)[:45], style=TextStyle.paragraph, required=True, max_length=400)
+            self.inputs.append(ti)
+            self.add_item(ti)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        out_id = int(self.app_cfg.get("channel_id") or 0)
+        ch = guild.get_channel(out_id) if out_id else None
+        if not isinstance(ch, discord.TextChannel):
+            return await interaction.response.send_message("⚠️ لم يتم تحديد روم استقبال التقديمات.", ephemeral=True)
+        emb = discord.Embed(
+            title=f"📝 تقديم جديد: {self.app_cfg.get('name', 'تقديم')}",
+            color=discord.Color.blurple(),
+            timestamp=discord.utils.utcnow(),
+        )
+        emb.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
+        emb.add_field(name="المتقدِّم", value=f"{interaction.user.mention} (`{interaction.user.id}`)", inline=False)
+        for ti in self.inputs:
+            emb.add_field(name=ti.label, value=ti.value, inline=False)
+        await ch.send(embed=emb)
+        await interaction.response.send_message("✅ تم إرسال تقديمك بنجاح!", ephemeral=True)
+
+
+class ApplyButtonView(View):
+    def __init__(self, app_id: str):
+        super().__init__(timeout=None)
+        self.app_id = app_id
+
+    @discord.ui.button(label="📝 تقديم الآن", style=discord.ButtonStyle.primary, custom_id="t31_apply_btn")
+    async def apply_click(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cfg = get_guild_config(interaction.guild.id)
+        found = next((a for a in (cfg.get("applications") or []) if str(a.get("id")) == str(self.app_id)), None)
+        if not found:
+            return await interaction.response.send_message("❌ نموذج التقديم غير موجود.", ephemeral=True)
+        await interaction.response.send_modal(ApplicationFormModal(found))
+
+
+@bot.tree.command(name="apply_panel", description="إرسال بنل تقديم مخصص من الداش بورد")
+@discord.app_commands.describe(app_name="اسم التقديم كما هو في الداش بورد")
+async def slash_apply_panel(interaction: discord.Interaction, app_name: str):
+    if not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("❌ للإدارة فقط.", ephemeral=True)
+    cfg = get_guild_config(interaction.guild.id)
+    found = next((a for a in (cfg.get("applications") or []) if a.get("name", "").strip().lower() == app_name.strip().lower()), None)
+    if not found:
+        return await interaction.response.send_message("❌ لم يتم العثور على تقديم بهذا الاسم.", ephemeral=True)
+    emb = discord.Embed(
+        title=f"📋 {found.get('name')}",
+        description=found.get("description") or "اضغط على الزر بالأسفل لتعبئة نموذج التقديم.",
+        color=discord.Color.purple(),
+    )
+    await interaction.channel.send(embed=emb, view=ApplyButtonView(str(found.get("id"))))
+    await interaction.response.send_message("✅ تم إرسال بنل التقديم.", ephemeral=True)
+
+
+# ---------- التذاكر متعددة البنلات (Multi-Panel Tickets) ----------
 class RenameVcModal(Modal, title="تغيير اسم الروم الصوتي"):
     def __init__(self, vc_channel):
         super().__init__()
@@ -510,9 +993,17 @@ class VoiceControlView(View):
 
 
 class TicketControlView(View):
-    def __init__(self, section_type: str = "دعم"):
+    def __init__(self, section_type: str = "دعم", panel_id: str = "main"):
         super().__init__(timeout=None)
         self.section_type = section_type
+        self.panel_id = panel_id
+
+    def _get_panel(self, guild_id: int) -> dict:
+        cfg = get_guild_config(guild_id)
+        for p in cfg.get("ticket_panels", []):
+            if p.get("id") == self.panel_id:
+                return p
+        return (cfg.get("ticket_panels") or [DEFAULT_PANEL_ITEM])[0]
 
     def _detect_section(self, interaction: discord.Interaction) -> str:
         if self.section_type and self.section_type in DEFAULT_CONFIG["role_ids"]:
@@ -525,9 +1016,11 @@ class TicketControlView(View):
 
     @discord.ui.button(label="استلام التكت", style=discord.ButtonStyle.green, emoji="🛡️", custom_id="claim_ticket")
     async def claim_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        panel_cfg = self._get_panel(interaction.guild.id)
+        if not panel_cfg.get("allow_claim", True):
+            return await interaction.response.send_message("❌ ميزة الاستلام معطّلة في هذا البنل.", ephemeral=True)
         sec = self._detect_section(interaction)
-        cfg = get_guild_config(interaction.guild.id)
-        required_role_id = int(cfg.get("role_ids", {}).get(sec) or 0)
+        required_role_id = int((panel_cfg.get("role_ids") or {}).get(sec) or 0)
         has_role = required_role_id and any(r.id == required_role_id for r in interaction.user.roles)
 
         if not has_role and not interaction.user.guild_permissions.manage_channels:
@@ -556,9 +1049,11 @@ class TicketControlView(View):
 
     @discord.ui.button(label="قفل التكت", style=discord.ButtonStyle.red, emoji="🔒", custom_id="close_ticket")
     async def close_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        panel_cfg = self._get_panel(interaction.guild.id)
+        if not panel_cfg.get("allow_close", True):
+            return await interaction.response.send_message("❌ ميزة الإغلاق معطّلة في هذا البنل.", ephemeral=True)
         sec = self._detect_section(interaction)
-        cfg = get_guild_config(interaction.guild.id)
-        required_role_id = int(cfg.get("role_ids", {}).get(sec) or 0)
+        required_role_id = int((panel_cfg.get("role_ids") or {}).get(sec) or 0)
         has_role = required_role_id and any(r.id == required_role_id for r in interaction.user.roles)
 
         if not has_role and not interaction.user.guild_permissions.manage_channels:
@@ -566,6 +1061,21 @@ class TicketControlView(View):
                 f"❌ عذراً، رتبة هذا القسم (`{sec}`) والإدارة فقط هي من تستطيع إغلاق التكت!",
                 ephemeral=True,
             )
+
+        tr_ch_id = int(panel_cfg.get("transcript_channel_id") or 0)
+        if tr_ch_id and isinstance(interaction.channel, discord.TextChannel):
+            tr_ch = interaction.guild.get_channel(tr_ch_id)
+            if isinstance(tr_ch, discord.TextChannel):
+                msgs = [m async for m in interaction.channel.history(limit=50)]
+                msgs.reverse()
+                lines = [f"[{m.created_at.strftime('%Y-%m-%d %H:%M')}] {m.author}: {m.content}" for m in msgs if m.content]
+                tr_text = "\n".join(lines[-40:]) or "لا توجد رسائل نصية."
+                await tr_ch.send(embed=discord.Embed(
+                    title=f"📄 سجل تذكرة: {interaction.channel.name}",
+                    description=f"**أغلقها:** {interaction.user.mention}\n\n```text\n{tr_text[:3500]}\n```",
+                    color=discord.Color.blurple(),
+                ))
+
         await interaction.response.send_message("🛑 جاري إغلاق التكت وحذفه...")
         await send_mod_log(
             interaction.guild,
@@ -589,6 +1099,7 @@ async def create_ticket_channel(
     embed_color,
     fields_list,
     second_member=None,
+    panel_id="main",
 ):
     guild = interaction.guild
     user = interaction.user
@@ -629,15 +1140,26 @@ async def create_ticket_channel(
     if role:
         mention_text += f" | {role.mention}"
 
-    await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView(section_type))
+    await ticket_channel.send(content=mention_text, embed=embed, view=TicketControlView(section_type, panel_id))
     await interaction.response.send_message(f"✅ تم فتح التذكتك بنجاح في {ticket_channel.mention}", ephemeral=True)
     return ticket_channel
 
 
+def _resolve_panel_for_guild(guild_id: int, panel_id: str = None) -> dict:
+    cfg = get_guild_config(guild_id)
+    panels = cfg.get("ticket_panels") or [DEFAULT_PANEL_ITEM]
+    if panel_id:
+        for p in panels:
+            if str(p.get("id")) == str(panel_id):
+                return p
+    return panels[0]
+
+
 class MiddlemanModal(Modal, title="تفاصيل صفقة الوساطة"):
-    def __init__(self, q_cfg: dict):
+    def __init__(self, q_cfg: dict, panel_id: str = "main"):
         super().__init__()
         self.q_cfg = q_cfg
+        self.panel_id = panel_id
         self.get_item = TextInput(label=q_cfg.get("q1", "وش بتاخذ؟")[:45], style=TextStyle.paragraph, required=True)
         self.give_item = TextInput(label=q_cfg.get("q2", "وش بتعطي؟")[:45], style=TextStyle.paragraph, required=True)
         self.other_user = TextInput(label=q_cfg.get("q3", "يوزر الطرف الثاني")[:45], style=TextStyle.short, required=True)
@@ -647,8 +1169,8 @@ class MiddlemanModal(Modal, title="تفاصيل صفقة الوساطة"):
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
-        cfg = get_guild_config(guild.id)
-        num = get_next_ticket_number(guild.id, "وسيط")
+        p_cfg = _resolve_panel_for_guild(guild.id, self.panel_id)
+        num = get_next_ticket_number(guild.id, "وسيط", self.panel_id)
         channel_name = f"تكت-وسيط-{num:03d}"
 
         second_member = None
@@ -667,17 +1189,18 @@ class MiddlemanModal(Modal, title="تفاصيل صفقة الوساطة"):
 
         channel = await create_ticket_channel(
             interaction, channel_name, "وسيط",
-            cfg["role_ids"].get("وسيط", 0), cfg["category_ids"].get("وسيط", 0),
-            discord.Color.gold(), fields, second_member=second_member,
+            (p_cfg.get("role_ids") or {}).get("وسيط", 0), (p_cfg.get("category_ids") or {}).get("وسيط", 0),
+            discord.Color.gold(), fields, second_member=second_member, panel_id=self.panel_id,
         )
         parties = [interaction.user] + ([second_member] if second_member else [])
         ticket_trade_parties[channel.id] = parties
 
 
 class DevelopmentModal(Modal, title="تفاصيل تطوير المابات"):
-    def __init__(self, q_cfg: dict):
+    def __init__(self, q_cfg: dict, panel_id: str = "main"):
         super().__init__()
         self.q_cfg = q_cfg
+        self.panel_id = panel_id
         self.dev_target = TextInput(label=q_cfg.get("q1", "اكتب وش تبي اطور")[:45], style=TextStyle.paragraph, required=True)
         self.dev_price = TextInput(label=q_cfg.get("q2", "بكم تبي تطور")[:45], style=TextStyle.short, required=True)
         self.mokaabel = TextInput(label=q_cfg.get("q3", "اكتب المقابل هنا")[:45], style=TextStyle.paragraph, required=True)
@@ -687,27 +1210,28 @@ class DevelopmentModal(Modal, title="تفاصيل تطوير المابات"):
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
-        cfg = get_guild_config(guild.id)
-        num = get_next_ticket_number(guild.id, "تطوير")
+        p_cfg = _resolve_panel_for_guild(guild.id, self.panel_id)
+        num = get_next_ticket_number(guild.id, "تطوير", self.panel_id)
         channel_name = f"تكت-تطوير-{num:03d}"
         await create_ticket_channel(
             interaction, channel_name, "تطوير",
-            cfg["role_ids"].get("تطوير", 0), cfg["category_ids"].get("تطوير", 0),
+            (p_cfg.get("role_ids") or {}).get("تطوير", 0), (p_cfg.get("category_ids") or {}).get("تطوير", 0),
             discord.Color.blue(), [
                 (self.q_cfg.get("q1", "المراد التطوير"), self.dev_target.value),
                 (self.q_cfg.get("q2", "سعر التطوير"), self.dev_price.value),
                 (self.q_cfg.get("q3", "المقابل"), self.mokaabel.value),
                 (self.q_cfg.get("q4", "اسم الحساب"), self.account_name.value),
-            ],
+            ], panel_id=self.panel_id,
         )
 
 
 class HouseColorModal(Modal, title="تفاصيل طلب ألوان البيوت"):
-    def __init__(self, map_name: str, color_name: str, q_cfg: dict):
+    def __init__(self, map_name: str, color_name: str, q_cfg: dict, panel_id: str = "main"):
         super().__init__(title=f"ألوان بيوت ({map_name})"[:45])
         self.map_name = map_name
         self.color_name = color_name
         self.q_cfg = q_cfg
+        self.panel_id = panel_id
         self.daman = TextInput(label=q_cfg.get("q1", "وش ضمانك؟")[:45], style=TextStyle.paragraph, required=True)
         self.mokaabel = TextInput(label=q_cfg.get("q2", "وش مقابلك؟")[:45], style=TextStyle.paragraph, required=True)
         self.ingame_name = TextInput(label=q_cfg.get("q3", "اسمك باللعبة")[:45], style=TextStyle.short, required=True)
@@ -716,44 +1240,46 @@ class HouseColorModal(Modal, title="تفاصيل طلب ألوان البيوت"
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
-        cfg = get_guild_config(guild.id)
-        num = get_next_ticket_number(guild.id, "ألوان")
+        p_cfg = _resolve_panel_for_guild(guild.id, self.panel_id)
+        num = get_next_ticket_number(guild.id, "ألوان", self.panel_id)
         channel_name = f"تكت-ألوان-{num:03d}"
         await create_ticket_channel(
             interaction, channel_name, "ألوان",
-            cfg["role_ids"].get("ألوان", 0), cfg["category_ids"].get("ألوان", 0),
+            (p_cfg.get("role_ids") or {}).get("ألوان", 0), (p_cfg.get("category_ids") or {}).get("ألوان", 0),
             discord.Color.green(), [
                 ("نوع الماب", self.map_name),
                 ("اللون المطلوب", self.color_name),
                 (self.q_cfg.get("q1", "الضمان"), self.daman.value),
                 (self.q_cfg.get("q2", "المقابل"), self.mokaabel.value),
                 (self.q_cfg.get("q3", "اسم اللاعب"), self.ingame_name.value),
-            ],
+            ], panel_id=self.panel_id,
         )
 
 
 class SupportModal(Modal, title="الدعم الفني"):
-    def __init__(self, q_cfg: dict):
+    def __init__(self, q_cfg: dict, panel_id: str = "main"):
         super().__init__()
         self.q_cfg = q_cfg
+        self.panel_id = panel_id
         self.issue = TextInput(label=q_cfg.get("q1", "ما هي مشكلتك؟")[:45], style=TextStyle.paragraph, required=True)
         self.add_item(self.issue)
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
-        cfg = get_guild_config(guild.id)
-        num = get_next_ticket_number(guild.id, "دعم")
+        p_cfg = _resolve_panel_for_guild(guild.id, self.panel_id)
+        num = get_next_ticket_number(guild.id, "دعم", self.panel_id)
         channel_name = f"تكت-دعم-{num:03d}"
         await create_ticket_channel(
             interaction, channel_name, "دعم",
-            cfg["role_ids"].get("دعم", 0), cfg["category_ids"].get("دعم", 0),
-            discord.Color.red(), [(self.q_cfg.get("q1", "وصف المشكلة"), self.issue.value)],
+            (p_cfg.get("role_ids") or {}).get("دعم", 0), (p_cfg.get("category_ids") or {}).get("دعم", 0),
+            discord.Color.red(), [(self.q_cfg.get("q1", "وصف المشكلة"), self.issue.value)], panel_id=self.panel_id,
         )
 
 
 class ColorSelect(Select):
-    def __init__(self, map_name: str, guild_id: int = None):
+    def __init__(self, map_name: str, guild_id: int = None, panel_id: str = "main"):
         self.map_name = map_name
+        self.panel_id = panel_id
         cfg = get_guild_config(guild_id) if guild_id else deep_copy_default()
         raw_opts = cfg.get("map_colors", {}).get(map_name) or DEFAULT_MAP_COLORS.get(map_name, [])
         options = []
@@ -772,17 +1298,18 @@ class ColorSelect(Select):
     async def callback(self, interaction: discord.Interaction):
         g_id = interaction.guild.id if interaction.guild else 0
         q_cfg = get_guild_config(g_id).get("modals", {}).get("ألوان", DEFAULT_MODALS["ألوان"])
-        await interaction.response.send_modal(HouseColorModal(self.map_name, self.values[0], q_cfg))
+        await interaction.response.send_modal(HouseColorModal(self.map_name, self.values[0], q_cfg, self.panel_id))
 
 
 class ColorSelectView(View):
-    def __init__(self, map_name: str, guild_id: int = None):
+    def __init__(self, map_name: str, guild_id: int = None, panel_id: str = "main"):
         super().__init__(timeout=None)
-        self.add_item(ColorSelect(map_name, guild_id))
+        self.add_item(ColorSelect(map_name, guild_id, panel_id))
 
 
 class MapSelect(Select):
-    def __init__(self):
+    def __init__(self, panel_id: str = "main"):
+        self.panel_id = panel_id
         options = [
             discord.SelectOption(label="ماب السرقة", value="ماب السرقة", description="لطلب ألوان ماب السرقة", emoji="🥷"),
             discord.SelectOption(label="ماب النط", value="ماب النط", description="لطلب ألوان ماب النط", emoji="🦘"),
@@ -791,45 +1318,92 @@ class MapSelect(Select):
 
     async def callback(self, interaction: discord.Interaction):
         g_id = interaction.guild.id if interaction.guild else None
-        await interaction.response.send_message("يرجى اختيار اللون المطلوب:", view=ColorSelectView(self.values[0], g_id), ephemeral=True)
+        await interaction.response.send_message("يرجى اختيار اللون المطلوب:", view=ColorSelectView(self.values[0], g_id, self.panel_id), ephemeral=True)
 
 
 class MapSelectView(View):
-    def __init__(self):
+    def __init__(self, panel_id: str = "main"):
         super().__init__(timeout=None)
-        self.add_item(MapSelect())
+        self.add_item(MapSelect(panel_id))
+
+
+async def _trigger_ticket_category(interaction: discord.Interaction, val: str, panel_id: str):
+    g_id = interaction.guild.id if interaction.guild else 0
+    modals_cfg = get_guild_config(g_id).get("modals", DEFAULT_MODALS)
+    if val == "وسيط":
+        await interaction.response.send_modal(MiddlemanModal(modals_cfg.get("وسيط", DEFAULT_MODALS["وسيط"]), panel_id))
+    elif val == "تطوير":
+        await interaction.response.send_modal(DevelopmentModal(modals_cfg.get("تطوير", DEFAULT_MODALS["تطوير"]), panel_id))
+    elif val == "ألوان":
+        await interaction.response.send_message("يرجى تحديد ماب الألوان:", view=MapSelectView(panel_id), ephemeral=True)
+    elif val == "دعم":
+        await interaction.response.send_modal(SupportModal(modals_cfg.get("دعم", DEFAULT_MODALS["دعم"]), panel_id))
 
 
 class TicketTypeSelect(Select):
-    def __init__(self):
-        options = [
-            discord.SelectOption(label="وسيط مضمون", value="وسيط", description="لفتح تكت وساطة وتداول بين طرفين", emoji="⚖️"),
-            discord.SelectOption(label="تطوير المابات", value="تطوير", description="لطلب خدمة تطوير مابات", emoji="📊"),
-            discord.SelectOption(label="الالوان بيوت", value="ألوان", description="لطلب خدمة الألوان بيوت", emoji="🎨"),
-            discord.SelectOption(label="التواصل مع الدعم الفني", value="دعم", description="لأي مشكلة أو استفسار", emoji="🎧"),
-        ]
-        super().__init__(placeholder="اختر نوع التذكرة...", options=options, custom_id="main_ticket_type_select")
+    def __init__(self, categories=None, panel_id="main"):
+        self.panel_id = panel_id
+        cats = categories or ["وسيط", "تطوير", "ألوان", "دعم"]
+        meta = {
+            "وسيط": ("وسيط مضمون", "لفتح تكت وساطة وتداول بين طرفين", "⚖️"),
+            "تطوير": ("تطوير المابات", "لطلب خدمة تطوير مابات", "📊"),
+            "ألوان": ("الالوان بيوت", "لطلب خدمة الألوان بيوت", "🎨"),
+            "دعم": ("التواصل مع الدعم الفني", "لأي مشكلة أو استفسار", "🎧"),
+        }
+        options = []
+        for c in cats:
+            if c in meta:
+                lbl, desc, emj = meta[c]
+                options.append(discord.SelectOption(label=lbl, value=c, description=desc, emoji=emj))
+        if not options:
+            for k, (lbl, desc, emj) in meta.items():
+                options.append(discord.SelectOption(label=lbl, value=k, description=desc, emoji=emj))
+        super().__init__(placeholder="اختر نوع التذكرة...", options=options, custom_id=f"ticket_sel_{panel_id}"[:100])
 
     async def callback(self, interaction: discord.Interaction):
-        val = self.values[0]
-        g_id = interaction.guild.id if interaction.guild else 0
-        modals_cfg = get_guild_config(g_id).get("modals", DEFAULT_MODALS)
-        if val == "وسيط":
-            await interaction.response.send_modal(MiddlemanModal(modals_cfg.get("وسيط", DEFAULT_MODALS["وسيط"])))
-        elif val == "تطوير":
-            await interaction.response.send_modal(DevelopmentModal(modals_cfg.get("تطوير", DEFAULT_MODALS["تطوير"])))
-        elif val == "ألوان":
-            await interaction.response.send_message("يرجى تحديد ماب الألوان:", view=MapSelectView(), ephemeral=True)
-        elif val == "دعم":
-            await interaction.response.send_modal(SupportModal(modals_cfg.get("دعم", DEFAULT_MODALS["دعم"])))
+        await _trigger_ticket_category(interaction, self.values[0], self.panel_id)
 
 
 class MainTicketView(View):
-    def __init__(self):
+    def __init__(self, panel_cfg: dict = None):
         super().__init__(timeout=None)
-        self.add_item(TicketTypeSelect())
+        p = panel_cfg or DEFAULT_PANEL_ITEM
+        pid = str(p.get("id", "main"))
+        cats = p.get("categories") or ["وسيط", "تطوير", "ألوان", "دعم"]
+        if p.get("style") == "buttons":
+            btn_meta = {
+                "وسيط": ("وسيط", discord.ButtonStyle.primary, "⚖️"),
+                "تطوير": ("تطوير", discord.ButtonStyle.blurple, "📊"),
+                "ألوان": ("ألوان", discord.ButtonStyle.success, "🎨"),
+                "دعم": ("دعم", discord.ButtonStyle.secondary, "🎧"),
+            }
+            for c in cats[:4]:
+                if c in btn_meta:
+                    lbl, st, emj = btn_meta[c]
+                    b = discord.ui.Button(label=lbl, style=st, emoji=emj, custom_id=f"tbtn_{pid}_{c}"[:100])
+
+                    async def _cb(inter: discord.Interaction, cat_val=c, panel_key=pid):
+                        await _trigger_ticket_category(inter, cat_val, panel_key)
+
+                    b.callback = _cb
+                    self.add_item(b)
+        else:
+            self.add_item(TicketTypeSelect(cats, pid))
 
 
+def build_panel_embed(panel_cfg: dict) -> discord.Embed:
+    emb = discord.Embed(
+        title=panel_cfg.get("title", DEFAULT_PANEL_ITEM["title"]),
+        description=panel_cfg.get("description", DEFAULT_PANEL_ITEM["description"]),
+        color=parse_hex_color(panel_cfg.get("color", "#6A0DAD")),
+    )
+    img = (panel_cfg.get("image_url") or "").strip()
+    if img.startswith("http://") or img.startswith("https://"):
+        emb.set_image(url=img)
+    return emb
+
+
+# ---------- الأحداث والرقابة التلقائية ----------
 @bot.event
 async def on_member_join(member: discord.Member):
     cfg = get_guild_config(member.guild.id)
@@ -864,13 +1438,57 @@ async def on_member_join(member: discord.Member):
         w_ch_id = int(w_cfg.get("channel_id") or 0)
         ch = member.guild.get_channel(w_ch_id) if w_ch_id else None
         if isinstance(ch, discord.TextChannel):
-            msg = w_cfg.get("message", DEFAULT_CONFIG["welcome"]["message"]).format(
-                user=member.mention, username=member.name, server=member.guild.name, count=member.guild.member_count
-            )
+            msg = format_placeholders(w_cfg.get("message", DEFAULT_CONFIG["welcome"]["message"]), member, member.guild)
             try:
                 await ch.send(msg)
             except Exception:
                 pass
+
+    await run_automations(member.guild, "member_join", member=member)
+
+
+@bot.event
+async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
+    if not payload.guild_id or (bot.user and payload.user_id == bot.user.id):
+        return
+    guild = bot.get_guild(payload.guild_id)
+    if not guild:
+        return
+    member = guild.get_member(payload.user_id)
+    if not member or member.bot:
+        return
+    cfg = get_guild_config(guild.id)
+    emoji_str = str(payload.emoji)
+    for rr in (cfg.get("reaction_roles") or []):
+        if str(rr.get("message_id")) == str(payload.message_id) and str(rr.get("emoji")).strip() == emoji_str.strip():
+            role = guild.get_role(int(rr.get("role_id") or 0))
+            if role:
+                try:
+                    await member.add_roles(role, reason="Reaction Role")
+                except Exception:
+                    pass
+
+
+@bot.event
+async def on_raw_reaction_remove(payload: discord.RawReactionActionEvent):
+    if not payload.guild_id or (bot.user and payload.user_id == bot.user.id):
+        return
+    guild = bot.get_guild(payload.guild_id)
+    if not guild:
+        return
+    member = guild.get_member(payload.user_id)
+    if not member or member.bot:
+        return
+    cfg = get_guild_config(guild.id)
+    emoji_str = str(payload.emoji)
+    for rr in (cfg.get("reaction_roles") or []):
+        if str(rr.get("message_id")) == str(payload.message_id) and str(rr.get("emoji")).strip() == emoji_str.strip():
+            role = guild.get_role(int(rr.get("role_id") or 0))
+            if role:
+                try:
+                    await member.remove_roles(role, reason="Reaction Role removed")
+                except Exception:
+                    pass
 
 
 @bot.event
@@ -919,9 +1537,63 @@ async def on_voice_state_update(member, before, after):
                 save_user_level_data(member.guild.id, member.id, udata["xp"], udata["level"])
                 lvl_ch = member.guild.get_channel(level_ch_id) if level_ch_id else None
                 if lvl_ch:
-                    await lvl_ch.send(lvl_up_template.format(user=member.mention, level=udata["level"], server=member.guild.name))
+                    await lvl_ch.send(format_placeholders(lvl_up_template, member, member.guild, {"{level}": str(udata["level"])}))
             else:
                 save_user_level_data(member.guild.id, member.id, udata["xp"], udata["level"])
+
+
+async def _check_automod(message: discord.Message, sec: dict) -> bool:
+    if message.author.guild_permissions.manage_messages or is_whitelisted(message.guild, message.author.id):
+        return False
+    ignored_chs = [int(x) for x in (sec.get("ignored_automod_channels") or []) if str(x).isdigit()]
+    if message.channel.id in ignored_chs:
+        return False
+
+    content = message.content or ""
+    violated = None
+
+    if sec.get("anti_invite_enabled", False) and re.search(r"(discord\.gg/|discord\.com/invite/)", content, re.IGNORECASE):
+        violated = "منع روابط السيرفرات"
+        if isinstance(message.author, discord.Member):
+            try:
+                await message.author.timeout(discord.utils.utcnow() + datetime.timedelta(minutes=5), reason="AutoMod: Invite link")
+            except Exception:
+                pass
+    elif sec.get("anti_link_enabled", False) and re.search(r"https?://", content, re.IGNORECASE):
+        violated = "منع الروابط"
+    elif sec.get("anti_badwords_enabled", False):
+        bwords = [w.strip().lower() for w in (sec.get("badwords_list") or []) if w.strip()]
+        if any(bw in content.lower() for bw in bwords):
+            violated = "الكلمات السيئة"
+    elif sec.get("anti_mass_mention_enabled", False) and (len(message.mentions) + len(message.role_mentions)) >= 5:
+        violated = "المنشنات الجماعية"
+    elif sec.get("anti_mass_emoji_enabled", False) and len(re.findall(r"<a?:\w+:\d+>|[\U0001F300-\U0001FAFF]", content)) >= 8:
+        violated = "الإيموجيز الجماعية"
+    elif sec.get("anti_mass_lines_enabled", False) and content.count("\n") >= 8:
+        violated = "الفواصل الكثيرة"
+    elif sec.get("anti_headers_enabled", False) and any(line.lstrip().startswith("### ") for line in content.splitlines()):
+        violated = "حظر العناوين النصية"
+    elif sec.get("anti_spam_enabled", False) or sec.get("anti_repeat_enabled", False):
+        now = time.time()
+        q = message_history[message.guild.id][message.author.id]
+        q.append((now, content.strip().lower()))
+        while q and now - q[0][0] > 7:
+            q.popleft()
+        if sec.get("anti_spam_enabled", False) and len(q) >= 6:
+            violated = "منع سبام الرسائل"
+        elif sec.get("anti_repeat_enabled", False) and sum(1 for _, c in q if c == content.strip().lower() and c) >= 3:
+            violated = "الرسائل المتكررة"
+
+    if violated:
+        try:
+            await message.delete()
+            wm = await message.channel.send(f"🚫 {message.author.mention}، تم تطبيق الرقابة التلقائية (**{violated}**).")
+            await asyncio.sleep(4)
+            await wm.delete()
+        except Exception:
+            pass
+        return True
+    return False
 
 
 @bot.event
@@ -938,16 +1610,8 @@ async def on_message(message):
     text_xp = int(lvl_cfg.get("text_xp", 5))
     lvl_up_template = lvl_cfg.get("level_up_msg", DEFAULT_CONFIG["levels"]["level_up_msg"])
 
-    if sec.get("anti_link_enabled", False) and not message.author.guild_permissions.manage_messages and not is_whitelisted(message.guild, message.author.id):
-        if re.search(r"(https?://|discord\.gg/|discord\.com/invite/)", message.content, re.IGNORECASE):
-            try:
-                await message.delete()
-                wm = await message.channel.send(f"🚫 {message.author.mention}، يُمنع إرسال الروابط هنا.")
-                await asyncio.sleep(4)
-                await wm.delete()
-            except Exception:
-                pass
-            return
+    if await _check_automod(message, sec):
+        return
 
     if message.content.startswith(prefix):
         without_prefix = message.content[len(prefix):].strip()
@@ -956,7 +1620,11 @@ async def on_message(message):
             invoked = parts[0].lower()
             rest = parts[1] if len(parts) > 1 else ""
             for real_cmd, alias_csv in (cfg.get("custom_aliases") or {}).items():
-                aliases_list = [a.strip().lower() for a in alias_csv.split(",") if a.strip()]
+                aliases_list = [
+                    a.strip().lstrip(prefix).lower()
+                    for a in re.split(r"[,،]", alias_csv)
+                    if a.strip()
+                ]
                 if invoked in aliases_list:
                     message.content = f"{prefix}{real_cmd}" + (f" {rest}" if rest else "")
                     break
@@ -971,6 +1639,8 @@ async def on_message(message):
                     pass
                 break
 
+    await run_automations(message.guild, "message_contains", member=message.author, channel=message.channel, message=message)
+
     udata = get_user_level_data(message.guild.id, message.author.id)
     udata["xp"] += text_xp
     if udata["xp"] >= 100:
@@ -979,7 +1649,7 @@ async def on_message(message):
         save_user_level_data(message.guild.id, message.author.id, udata["xp"], udata["level"])
         lvl_ch = message.guild.get_channel(level_ch_id) if level_ch_id else None
         if lvl_ch:
-            await lvl_ch.send(lvl_up_template.format(user=message.author.mention, level=udata["level"], server=message.guild.name))
+            await lvl_ch.send(format_placeholders(lvl_up_template, message.author, message.guild, {"{level}": str(udata["level"])}))
         reward_role_id = int((cfg.get("level_roles") or {}).get(str(udata["level"])) or 0)
         if reward_role_id:
             r = message.guild.get_role(reward_role_id)
@@ -1111,9 +1781,19 @@ def can_moderate(ctx: commands.Context, target: discord.Member) -> bool:
     return True
 
 
+async def _guard_cmd(ctx: commands.Context, cmd_key: str) -> bool:
+    if not is_command_enabled(ctx.guild.id, cmd_key):
+        await ctx.send(f"⛔ الأمر `{cmd_key}` معطّل من الداش بورد في هذا السيرفر.")
+        return False
+    return True
+
+
+# ---------- أوامر الإشراف والرتب المؤقتة والسجن ----------
 @bot.command(name="ban")
 @commands.has_permissions(ban_members=True)
 async def ban_cmd(ctx: commands.Context, member: discord.Member, *, reason: str = "بدون سبب"):
+    if not await _guard_cmd(ctx, "ban"):
+        return
     if not can_moderate(ctx, member):
         return await ctx.send("❌ لا يمكنك حظر هذا العضو بسبب ترتيب الرتب.")
     await member.ban(reason=f"{reason} | {ctx.author}")
@@ -1124,6 +1804,8 @@ async def ban_cmd(ctx: commands.Context, member: discord.Member, *, reason: str 
 @bot.command(name="unban")
 @commands.has_permissions(ban_members=True)
 async def unban_cmd(ctx: commands.Context, user_id: int):
+    if not await _guard_cmd(ctx, "unban"):
+        return
     await ctx.guild.unban(discord.Object(id=user_id), reason=f"By {ctx.author}")
     await ctx.send(f"✅ تم فك الحظر عن `{user_id}`.")
 
@@ -1131,6 +1813,8 @@ async def unban_cmd(ctx: commands.Context, user_id: int):
 @bot.command(name="kick")
 @commands.has_permissions(kick_members=True)
 async def kick_cmd(ctx: commands.Context, member: discord.Member, *, reason: str = "بدون سبب"):
+    if not await _guard_cmd(ctx, "kick"):
+        return
     if not can_moderate(ctx, member):
         return await ctx.send("❌ لا يمكنك طرد هذا العضو بسبب ترتيب الرتب.")
     await member.kick(reason=f"{reason} | {ctx.author}")
@@ -1141,6 +1825,8 @@ async def kick_cmd(ctx: commands.Context, member: discord.Member, *, reason: str
 @bot.command(name="timeout")
 @commands.has_permissions(moderate_members=True)
 async def timeout_cmd(ctx: commands.Context, member: discord.Member, duration: str, *, reason: str = "بدون سبب"):
+    if not await _guard_cmd(ctx, "timeout"):
+        return
     seconds = parse_duration(duration)
     if not seconds or seconds <= 0 or seconds > 28 * 86400:
         return await ctx.send("⚠️ اكتب مدة صحيحة مثل `10m` أو `2h` أو `1d`.")
@@ -1153,6 +1839,8 @@ async def timeout_cmd(ctx: commands.Context, member: discord.Member, duration: s
 @bot.command(name="untimeout")
 @commands.has_permissions(moderate_members=True)
 async def untimeout_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "untimeout"):
+        return
     await member.timeout(None, reason=f"By {ctx.author}")
     await ctx.send(f"✅ تم فك التايم أوت عن {member.mention}.")
 
@@ -1160,6 +1848,8 @@ async def untimeout_cmd(ctx: commands.Context, member: discord.Member):
 @bot.command(name="warn")
 @commands.has_permissions(manage_messages=True)
 async def warn_cmd(ctx: commands.Context, member: discord.Member, *, reason: str = "غير محدد"):
+    if not await _guard_cmd(ctx, "warn_add"):
+        return
     if warns_col is not None:
         warns_col.update_one({"_id": f"{ctx.guild.id}_{member.id}"}, {"$push": {"list": {"reason": reason, "mod": str(ctx.author), "time": int(time.time())}}}, upsert=True)
     await ctx.send(f"⚠️ تم تحذير {member.mention} بسبب: {reason}")
@@ -1168,6 +1858,8 @@ async def warn_cmd(ctx: commands.Context, member: discord.Member, *, reason: str
 @bot.command(name="warnings")
 @commands.has_permissions(manage_messages=True)
 async def warnings_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "warn_list"):
+        return
     doc = warns_col.find_one({"_id": f"{ctx.guild.id}_{member.id}"}) if warns_col is not None else None
     w_list = (doc or {}).get("list", [])
     if not w_list:
@@ -1179,6 +1871,8 @@ async def warnings_cmd(ctx: commands.Context, member: discord.Member):
 @bot.command(name="clearwarnings")
 @commands.has_permissions(administrator=True)
 async def clearwarnings_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "warn_remove"):
+        return
     if warns_col is not None:
         warns_col.delete_one({"_id": f"{ctx.guild.id}_{member.id}"})
     await ctx.send(f"🧹 تم مسح تحذيرات {member.mention}.")
@@ -1187,6 +1881,8 @@ async def clearwarnings_cmd(ctx: commands.Context, member: discord.Member):
 @bot.command(name="clear")
 @commands.has_permissions(manage_messages=True)
 async def clear_cmd(ctx: commands.Context, amount: int):
+    if not await _guard_cmd(ctx, "clear"):
+        return
     if amount < 1 or amount > 100:
         return await ctx.send("⚠️ اختر عدداً بين `1` و `100`.")
     deleted = await ctx.channel.purge(limit=amount + 1)
@@ -1201,6 +1897,8 @@ async def clear_cmd(ctx: commands.Context, amount: int):
 @bot.command(name="lock")
 @commands.has_permissions(manage_channels=True)
 async def lock_cmd(ctx: commands.Context, channel: discord.TextChannel = None):
+    if not await _guard_cmd(ctx, "lock"):
+        return
     target = channel or ctx.channel
     await target.set_permissions(ctx.guild.default_role, send_messages=False)
     await ctx.send(f"🔒 تم قفل {target.mention}.")
@@ -1209,6 +1907,8 @@ async def lock_cmd(ctx: commands.Context, channel: discord.TextChannel = None):
 @bot.command(name="unlock")
 @commands.has_permissions(manage_channels=True)
 async def unlock_cmd(ctx: commands.Context, channel: discord.TextChannel = None):
+    if not await _guard_cmd(ctx, "unlock"):
+        return
     target = channel or ctx.channel
     await target.set_permissions(ctx.guild.default_role, send_messages=True)
     await ctx.send(f"🔓 تم فتح {target.mention}.")
@@ -1217,6 +1917,8 @@ async def unlock_cmd(ctx: commands.Context, channel: discord.TextChannel = None)
 @bot.command(name="slowmode")
 @commands.has_permissions(manage_channels=True)
 async def slowmode_cmd(ctx: commands.Context, seconds: int):
+    if not await _guard_cmd(ctx, "slowmode"):
+        return
     if seconds < 0 or seconds > 21600:
         return await ctx.send("⚠️ اختر رقماً بين `0` و `21600`.")
     await ctx.channel.edit(slowmode_delay=seconds)
@@ -1226,6 +1928,8 @@ async def slowmode_cmd(ctx: commands.Context, seconds: int):
 @bot.command(name="role")
 @commands.has_permissions(manage_roles=True)
 async def role_cmd(ctx: commands.Context, member: discord.Member, role: discord.Role):
+    if not await _guard_cmd(ctx, "role"):
+        return
     if role in member.roles:
         await member.remove_roles(role)
         await ctx.send(f"➖ تم سحب رتبة **{role.name}** من {member.mention}.")
@@ -1237,10 +1941,347 @@ async def role_cmd(ctx: commands.Context, member: discord.Member, role: discord.
 @bot.command(name="nick")
 @commands.has_permissions(manage_nicknames=True)
 async def nick_cmd(ctx: commands.Context, member: discord.Member, *, nickname: str = None):
+    if not await _guard_cmd(ctx, "setnickname"):
+        return
     await member.edit(nick=nickname)
     await ctx.send(f"✏️ تم تحديث اسم {member.mention}.")
 
 
+@bot.command(name="move")
+@commands.has_permissions(move_members=True)
+async def move_cmd(ctx: commands.Context, member: discord.Member, channel: discord.VoiceChannel = None):
+    if not await _guard_cmd(ctx, "move"):
+        return
+    target_vc = channel or (ctx.author.voice.channel if ctx.author.voice else None)
+    if not member.voice or not member.voice.channel:
+        return await ctx.send("❌ العضو ليس متواجداً في روم صوتي.")
+    if not target_vc:
+        return await ctx.send("⚠️ حدد الروم الصوتي المراد النقل إليه.")
+    await member.move_to(target_vc)
+    await ctx.send(f"🔀 تم نقل {member.mention} إلى {target_vc.mention}.")
+
+
+@bot.command(name="moveme")
+async def moveme_cmd(ctx: commands.Context, channel: discord.VoiceChannel):
+    if not await _guard_cmd(ctx, "moveme"):
+        return
+    if not ctx.author.voice or not ctx.author.voice.channel:
+        return await ctx.send("❌ يجب أن تكون في روم صوتي أولاً.")
+    await ctx.author.move_to(channel)
+    await ctx.send(f"🔀 تم نقلك إلى {channel.mention}.")
+
+
+@bot.command(name="vkick")
+@commands.has_permissions(move_members=True)
+async def vkick_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "vkick"):
+        return
+    if not member.voice or not member.voice.channel:
+        return await ctx.send("❌ العضو ليس في روم صوتي.")
+    await member.move_to(None)
+    await ctx.send(f"🔇 تم فصل {member.mention} من الروم الصوتي.")
+
+
+@bot.command(name="mute")
+@commands.has_permissions(manage_roles=True)
+async def mute_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "mute_text"):
+        return
+    m_role = discord.utils.get(ctx.guild.roles, name="Muted")
+    if not m_role:
+        m_role = await ctx.guild.create_role(name="Muted")
+        for ch in ctx.guild.text_channels:
+            try:
+                await ch.set_permissions(m_role, send_messages=False)
+            except Exception:
+                pass
+    await member.add_roles(m_role)
+    await ctx.send(f"🤐 تم إعطاء إسكات كتابي لـ {member.mention}.")
+
+
+@bot.command(name="unmute")
+@commands.has_permissions(manage_roles=True)
+async def unmute_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "unmute_text"):
+        return
+    m_role = discord.utils.get(ctx.guild.roles, name="Muted")
+    if m_role and m_role in member.roles:
+        await member.remove_roles(m_role)
+    await ctx.send(f"🔊 تم فك الإسكات الكتابي عن {member.mention}.")
+
+
+@bot.command(name="vmute")
+@commands.has_permissions(mute_members=True)
+async def vmute_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "mute_voice"):
+        return
+    if not member.voice:
+        return await ctx.send("❌ العضو ليس في روم صوتي.")
+    await member.edit(mute=True)
+    await ctx.send(f"🎙️ تم إسكات {member.mention} صوتياً.")
+
+
+@bot.command(name="vunmute")
+@commands.has_permissions(mute_members=True)
+async def vunmute_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "unmute_voice"):
+        return
+    if not member.voice:
+        return await ctx.send("❌ العضو ليس في روم صوتي.")
+    await member.edit(mute=False)
+    await ctx.send(f"🎙️ تم فك الإسكات الصوتي عن {member.mention}.")
+
+
+@bot.command(name="prison")
+@commands.has_permissions(manage_roles=True)
+async def prison_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "prison"):
+        return
+    p_role = discord.utils.get(ctx.guild.roles, name="Prison")
+    if not p_role:
+        p_role = await ctx.guild.create_role(name="Prison", color=discord.Color.dark_gray())
+        for ch in ctx.guild.channels:
+            try:
+                await ch.set_permissions(p_role, send_messages=False, view_channel=False)
+            except Exception:
+                pass
+    await member.add_roles(p_role)
+    await ctx.send(f"🔒 تم سجن {member.mention}.")
+
+
+@bot.command(name="unprison")
+@commands.has_permissions(manage_roles=True)
+async def unprison_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "unprison"):
+        return
+    p_role = discord.utils.get(ctx.guild.roles, name="Prison")
+    if p_role and p_role in member.roles:
+        await member.remove_roles(p_role)
+    await ctx.send(f"🔓 تم فك السجن عن {member.mention}.")
+
+
+@bot.command(name="temprole")
+@commands.has_permissions(manage_roles=True)
+async def temprole_cmd(ctx: commands.Context, member: discord.Member, role: discord.Role, duration: str):
+    if not await _guard_cmd(ctx, "temprole_add"):
+        return
+    secs = parse_duration(duration)
+    if not secs or secs < 5:
+        return await ctx.send("⚠️ حدد مدة صحيحة مثل `10m` أو `2h` أو `1d`.")
+    await member.add_roles(role, reason=f"Temp role by {ctx.author}")
+    exp = int(time.time() + secs)
+    if temproles_col is not None:
+        temproles_col.insert_one({"guild_id": str(ctx.guild.id), "user_id": str(member.id), "role_id": str(role.id), "expires_at": exp})
+    await ctx.send(f"⏳ تم إعطاء رتبة **{role.name}** لـ {member.mention} حتى <t:{exp}:R>.")
+
+    async def _remove_later():
+        await asyncio.sleep(secs)
+        try:
+            g = bot.get_guild(ctx.guild.id)
+            m = g.get_member(member.id) if g else None
+            r = g.get_role(role.id) if g else None
+            if m and r and r in m.roles:
+                await m.remove_roles(r, reason="Temp role expired")
+            if temproles_col is not None:
+                temproles_col.delete_many({"guild_id": str(ctx.guild.id), "user_id": str(member.id), "role_id": str(role.id)})
+        except Exception:
+            pass
+
+    asyncio.create_task(_remove_later())
+
+
+@bot.command(name="temproles")
+@commands.has_permissions(manage_roles=True)
+async def temproles_cmd(ctx: commands.Context, member: discord.Member = None):
+    if not await _guard_cmd(ctx, "temprole_list"):
+        return
+    query = {"guild_id": str(ctx.guild.id)}
+    if member:
+        query["user_id"] = str(member.id)
+    docs = list(temproles_col.find(query)) if temproles_col is not None else []
+    if not docs:
+        return await ctx.send("📭 لا توجد رتب مؤقتة مسجلة حالياً.")
+    lines = [f"<@{d['user_id']}> — <@&{d['role_id']}> (ينتهي <t:{d['expires_at']}:R>)" for d in docs[:20]]
+    await ctx.send(embed=discord.Embed(title="⏳ الرتب المؤقتة", description="\n".join(lines), color=discord.Color.purple()))
+
+
+@bot.command(name="remtemprole")
+@commands.has_permissions(manage_roles=True)
+async def remtemprole_cmd(ctx: commands.Context, member: discord.Member, role: discord.Role):
+    if not await _guard_cmd(ctx, "temprole_remove"):
+        return
+    if role in member.roles:
+        await member.remove_roles(role)
+    if temproles_col is not None:
+        temproles_col.delete_many({"guild_id": str(ctx.guild.id), "user_id": str(member.id), "role_id": str(role.id)})
+    await ctx.send(f"🗑️ تم إزالة الرتبة المؤقتة **{role.name}** من {member.mention}.")
+
+
+@bot.command(name="modlist")
+@commands.has_permissions(moderate_members=True)
+async def modlist_cmd(ctx: commands.Context):
+    if not await _guard_cmd(ctx, "modlist"):
+        return
+    p_role = discord.utils.get(ctx.guild.roles, name="Prison")
+    m_role = discord.utils.get(ctx.guild.roles, name="Muted")
+    prisoners = [m.mention for m in ctx.guild.members if p_role and p_role in m.roles]
+    muted = [m.mention for m in ctx.guild.members if m_role and m_role in m.roles]
+    timed_out = [m.mention for m in ctx.guild.members if m.timed_out_until and m.timed_out_until > discord.utils.utcnow()]
+    desc = (
+        f"**🔒 المسجونون:** {', '.join(prisoners) or 'لا يوجد'}\n"
+        f"**🤐 الإسكات الكتابي:** {', '.join(muted) or 'لا يوجد'}\n"
+        f"**⏳ التايم أوت:** {', '.join(timed_out) or 'لا يوجد'}"
+    )
+    await ctx.send(embed=discord.Embed(title="📋 قائمة العقوبات الحالية", description=desc, color=discord.Color.dark_theme()))
+
+
+@bot.command(name="rar")
+@commands.has_permissions(manage_roles=True)
+async def rar_cmd(ctx: commands.Context, member: discord.Member):
+    if not await _guard_cmd(ctx, "rar"):
+        return
+    if not can_moderate(ctx, member):
+        return await ctx.send("❌ لا يمكنك إزالة رتب هذا العضو.")
+    removable = [r for r in member.roles if r != ctx.guild.default_role and r.is_assignable()]
+    if not removable:
+        return await ctx.send("ℹ️ لا توجد رتب قابلة للإزالة على هذا العضو.")
+    await member.remove_roles(*removable, reason=f"Remove all roles by {ctx.author}")
+    await ctx.send(f"🧹 تم إزالة جميع الرتب القابلة للإزالة من {member.mention}.")
+
+
+# ---------- النسخة الاحتياطية (Backup & Restore) ----------
+@bot.command(name="backup")
+@commands.has_permissions(administrator=True)
+async def backup_cmd(ctx: commands.Context):
+    g = ctx.guild
+    snap = {
+        "guild_id": str(g.id),
+        "created_at": int(time.time()),
+        "roles": [{"name": r.name, "color": r.color.value, "hoist": r.hoist, "mentionable": r.mentionable, "permissions": r.permissions.value} for r in g.roles if r != g.default_role],
+        "channels": [{"name": c.name, "type": str(c.type), "category": c.category.name if c.category else None} for c in g.channels],
+    }
+    if backups_col is not None:
+        backups_col.insert_one(snap)
+        all_docs = list(backups_col.find({"guild_id": str(g.id)}).sort("created_at", -1))
+        for old_doc in all_docs[30:]:
+            backups_col.delete_one({"_id": old_doc["_id"]})
+    await ctx.send(f"💾 تم حفظ نسخة احتياطية جديدة للسيرفر (`{len(snap['roles'])}` رتبة و `{len(snap['channels'])}` قناة — يُحتفظ بآخر 30 نسخة).")
+
+
+@bot.command(name="restore")
+@commands.has_permissions(administrator=True)
+async def restore_cmd(ctx: commands.Context):
+    doc = backups_col.find_one({"guild_id": str(ctx.guild.id)}, sort=[("created_at", -1)]) if backups_col is not None else None
+    if not doc:
+        return await ctx.send("❌ لا توجد نسخة احتياطية محفوظة لهذا السيرفر.")
+    await ctx.send("♻️ جاري استرجاع الرتب والقنوات المفقودة من أحدث نسخة احتياطية...")
+    existing_roles = {r.name for r in ctx.guild.roles}
+    restored_roles = 0
+    for r_info in doc.get("roles", []):
+        if r_info["name"] not in existing_roles:
+            try:
+                await ctx.guild.create_role(
+                    name=r_info["name"],
+                    color=discord.Color(r_info.get("color", 0)),
+                    hoist=r_info.get("hoist", False),
+                    mentionable=r_info.get("mentionable", False),
+                    permissions=discord.Permissions(r_info.get("permissions", 0)),
+                )
+                restored_roles += 1
+            except Exception:
+                pass
+    existing_ch = {c.name for c in ctx.guild.channels}
+    restored_ch = 0
+    for c_info in doc.get("channels", []):
+        if c_info["name"] not in existing_ch and c_info.get("type") == "text":
+            try:
+                await ctx.guild.create_text_channel(name=c_info["name"])
+                restored_ch += 1
+            except Exception:
+                pass
+    await ctx.send(f"✅ تم الاسترجاع: تمت إضافة `{restored_roles}` رتبة و `{restored_ch}` روم نصي.")
+
+
+# ---------- ألعاب التسلية ----------
+@bot.command(name="roulette")
+async def roulette_cmd(ctx: commands.Context, *players: discord.Member):
+    pool = list(players) if players else [m for m in ctx.guild.members if not m.bot]
+    if len(pool) < 2:
+        return await ctx.send("⚠️ نحتاج لاعبين اثنين على الأقل للروليت (مثال: `!roulette @عضو1 @عضو2`).")
+    chosen = random.choice(pool)
+    await ctx.send(embed=discord.Embed(title="🎡 لعبة الروليت", description=f"دارت العجلة ووقع الاختيار على: {chosen.mention} 🎯", color=discord.Color.gold()))
+
+
+@bot.command(name="ttt")
+async def ttt_cmd(ctx: commands.Context, opponent: discord.Member):
+    if opponent.bot or opponent.id == ctx.author.id:
+        return await ctx.send("⚠️ اختر عضواً حقيقياً غير نفسك للعب إكس-أو.")
+    board = ["⬜"] * 9
+    turn_id = ctx.author.id
+
+    class TTTView(View):
+        def __init__(self):
+            super().__init__(timeout=120)
+            self.rebuild()
+
+        def rebuild(self):
+            self.clear_items()
+            for idx in range(9):
+                btn = discord.ui.Button(label="⬜" if board[idx] == "⬜" else board[idx], row=idx // 3, style=discord.ButtonStyle.secondary)
+
+                async def _click(inter: discord.Interaction, pos=idx):
+                    nonlocal turn_id
+                    if inter.user.id != turn_id:
+                        return await inter.response.send_message("⏳ ليس دورك الآن!", ephemeral=True)
+                    if board[pos] != "⬜":
+                        return await inter.response.send_message("⚠️ الخانة محجوزة!", ephemeral=True)
+                    mark = "❌" if turn_id == ctx.author.id else "⭕"
+                    board[pos] = mark
+                    wins = [(0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6)]
+                    winner = None
+                    for a, b, c in wins:
+                        if board[a] != "⬜" and board[a] == board[b] == board[c]:
+                            winner = inter.user
+                            break
+                    if winner:
+                        for item in self.children:
+                            item.disabled = True
+                        await inter.response.edit_message(content=f"🏆 فاز {winner.mention} ({mark}) في إكس-أو!", view=self)
+                    elif "⬜" not in board:
+                        for item in self.children:
+                            item.disabled = True
+                        await inter.response.edit_message(content="🤝 تعادل في لعبة إكس-أو!", view=self)
+                    else:
+                        turn_id = opponent.id if turn_id == ctx.author.id else ctx.author.id
+                        self.rebuild()
+                        await inter.response.edit_message(content=f"🎮 الدور الآن على: <@{turn_id}>", view=self)
+
+                btn.callback = _click
+                self.add_item(btn)
+
+    await ctx.send(f"🎮 بدأت لعبة إكس-أو بين {ctx.author.mention} (❌) و {opponent.mention} (⭕) — الدور على {ctx.author.mention}", view=TTTView())
+
+
+@bot.command(name="mafia")
+async def mafia_cmd(ctx: commands.Context, *players: discord.Member):
+    pool = list(players) if players else [m for m in ctx.guild.members if not m.bot]
+    if len(pool) < 3:
+        return await ctx.send("⚠️ نحتاج 3 لاعبين على الأقل للمافيا (مثال: `!mafia @م1 @م2 @م3`).")
+    mafia_mem = random.choice(pool)
+    roles_lines = [f"{m.mention}: **{'🕵️ مافيا' if m.id == mafia_mem.id else '👤 مواطن'}**" for m in pool]
+    await ctx.send(embed=discord.Embed(title="🕵️ جولة مافيا سريعة", description="تم توزيع الأدوار سرياً للبدء:\n\n" + "\n".join(roles_lines), color=discord.Color.dark_red()))
+
+
+@bot.command(name="hideandseek")
+async def hide_seek_cmd(ctx: commands.Context, *players: discord.Member):
+    pool = list(players) if players else [m for m in ctx.guild.members if not m.bot]
+    if len(pool) < 2:
+        return await ctx.send("⚠️ نحتاج لاعبين اثنين على الأقل للغميضة.")
+    seeker = random.choice(pool)
+    await ctx.send(embed=discord.Embed(title="🙈 لعبة الغميضة", description=f"الباحث هو {seeker.mention}! أمام البقية 30 ثانية للاختباء.", color=discord.Color.teal()))
+
+
+# ---------- أوامر سابقة وأوامر السلاش ----------
 @bot.command(name="say")
 @commands.has_permissions(manage_messages=True)
 async def say_cmd(ctx: commands.Context, *, text: str):
@@ -1377,21 +2418,29 @@ async def voice_panel(ctx):
     await ctx.send(embed=embed, view=VoiceControlView())
 
 
-@bot.tree.command(name="ticket", description="إنشاء بنل التكتات مع إمكانية إرفاق صورة")
-@discord.app_commands.describe(image_url="ضع رابط الصورة المراد إضافتها في البنل (اختياري)")
-async def slash_ticket_setup(interaction: discord.Interaction, image_url: str = None):
+@bot.tree.command(name="ticket", description="إنشاء أو إرسال بنل التذاكر")
+@discord.app_commands.describe(image_url="رابط صورة اختياري", panel_name="اسم البنل من الداش بورد (اختياري)")
+async def slash_ticket_setup(interaction: discord.Interaction, image_url: str = None, panel_name: str = None):
     if not interaction.user.guild_permissions.administrator:
         return await interaction.response.send_message("❌ هذا الأمر مخصص للإدارة فقط!", ephemeral=True)
-    cfg = get_guild_config(interaction.guild.id).get("panel", {})
-    embed = discord.Embed(
-        title=cfg.get("title", DEFAULT_CONFIG["panel"]["title"]),
-        description=cfg.get("description", DEFAULT_CONFIG["panel"]["description"]),
-        color=parse_hex_color(cfg.get("color", "#6A0DAD")),
-    )
+    cfg = get_guild_config(interaction.guild.id)
+    panels = cfg.get("ticket_panels") or [DEFAULT_PANEL_ITEM]
+    chosen = panels[0]
+    if panel_name:
+        for p in panels:
+            if p.get("name", "").strip().lower() == panel_name.strip().lower():
+                chosen = p
+                break
+    p_copy = copy.deepcopy(chosen)
     if image_url:
-        embed.set_image(url=image_url)
-    await interaction.channel.send(embed=embed, view=MainTicketView())
-    await interaction.response.send_message("✅ تم إنشاء بنل التكتات بنجاح!", ephemeral=True)
+        p_copy["image_url"] = image_url
+    sent_msg = await interaction.channel.send(embed=build_panel_embed(p_copy), view=MainTicketView(p_copy))
+    for p in cfg["ticket_panels"]:
+        if p.get("id") == chosen.get("id"):
+            p["sent_channel_id"] = interaction.channel.id
+            p["sent_message_id"] = sent_msg.id
+    save_guild_config(interaction.guild.id, cfg)
+    await interaction.response.send_message("✅ تم إرسال بنل التذاكر بنجاح!", ephemeral=True)
 
 
 @bot.tree.command(name="add", description="إضافة عضو إلى التكت الحالي")
@@ -1472,6 +2521,10 @@ async def slash_prison(interaction: discord.Interaction, member: discord.Member)
 
 @bot.event
 async def on_ready():
+    cfg_any = memory_configs or {}
+    for g_dict in cfg_any.values():
+        for p in (g_dict.get("ticket_panels") or []):
+            bot.add_view(MainTicketView(p))
     bot.add_view(MainTicketView())
     bot.add_view(TicketControlView())
     bot.add_view(VoiceControlView())
@@ -1483,6 +2536,7 @@ async def on_ready():
     print(f"Logged in as {bot.user.name} - Ready & Online!")
 
 
+# ---------- لوحة التحكم (Flask Dashboard) ----------
 app = Flask(__name__)
 app.secret_key = SECRET_KEY
 
@@ -1502,7 +2556,7 @@ LOGIN_HTML = """
 <body>
   <div class="card">
     <h1>⚡ لوحة تحكم T31</h1>
-    <p style="color:#94a3b8;">تحكم كامل في التذاكر، الاستمارات، الألوان، الفويس، المستويات، الاختصارات، القيف أواي، والحماية.</p>
+    <p style="color:#94a3b8;">تحكم كامل في البنلات المتعددة للتذاكر، الاستمارات، الألوان، البلاغات، الرياكشن رولز، التقديمات، النسخ الاحتياطي، الإمبدات، والحماية.</p>
     <a class="btn" href="/login">تسجيل الدخول عبر Discord</a>
   </div>
 </body>
@@ -1547,23 +2601,25 @@ DASH_HTML = """
 <style>
   * { box-sizing: border-box; }
   body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #090d16; color: #f1f5f9; margin: 0; display: flex; min-height: 100vh; }
-  .sidebar { width: 245px; background: #111827; border-left: 1px solid #1f2937; padding: 18px 12px; flex-shrink: 0; }
-  .tab-btn { display: block; width: 100%; text-align: right; background: transparent; color: #cbd5e1; border: none; padding: 11px 14px; border-radius: 10px; font-size: 14px; cursor: pointer; margin-bottom: 6px; }
-  .tab-btn:hover, .tab-btn.active { background: #1e293b; color: #fff; border-right: 3px solid #6A0DAD; }
-  .main { flex: 1; padding: 22px; max-width: 980px; }
+  .sidebar { width: 250px; background: #111827; border-left: 1px solid #1f2937; padding: 16px 10px; flex-shrink: 0; }
+  .tab-btn { display: block; width: 100%; text-align: right; background: transparent; color: #cbd5e1; border: none; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; cursor: pointer; margin-bottom: 5px; }
+  .tab-btn:hover, .tab-btn.active { background: #1e293b; color: #fff; border-right: 3px solid #8A43F9; }
+  .main { flex: 1; padding: 20px; max-width: 1040px; }
   .alert { background: #065f46; border: 1px solid #10b981; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; }
-  .card { background: #111827; border: 1px solid #1f2937; border-radius: 15px; padding: 20px; margin-bottom: 18px; }
+  .card { background: #111827; border: 1px solid #1f2937; border-radius: 15px; padding: 18px; margin-bottom: 16px; }
   .card h3 { margin-top: 0; color: #c084fc; border-bottom: 1px solid #1f2937; padding-bottom: 8px; }
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
-  label { display: block; font-size: 13px; color: #94a3b8; margin-top: 10px; margin-bottom: 4px; }
-  input, select, textarea { width: 100%; padding: 9px 11px; background: #090d16; border: 1px solid #334155; border-radius: 8px; color: #fff; font-size: 14px; }
+  label { display: block; font-size: 12.5px; color: #94a3b8; margin-top: 9px; margin-bottom: 4px; }
+  input, select, textarea { width: 100%; padding: 8px 10px; background: #090d16; border: 1px solid #334155; border-radius: 8px; color: #fff; font-size: 13.5px; }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
-  .color-row { display: grid; grid-template-columns: 2fr 1fr auto; gap: 8px; align-items: end; margin-bottom: 8px; }
-  .btn-save { background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; padding: 14px; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; width: 100%; margin-top: 10px; }
-  .btn-add { background: #3b82f6; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: bold; margin-bottom: 10px; }
-  .btn-del { background: #ef4444; color: #fff; border: none; padding: 9px 12px; border-radius: 8px; cursor: pointer; }
+  .color-row, .panel-box { border: 1px solid #263244; background: #0c1322; padding: 12px; border-radius: 12px; margin-bottom: 12px; }
+  .color-row { display: grid; grid-template-columns: 2fr 1fr auto; gap: 8px; align-items: end; padding: 8px; }
+  .btn-save { background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; padding: 13px; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; width: 100%; margin-top: 8px; }
+  .btn-add { background: #3b82f6; color: #fff; border: none; padding: 8px 13px; border-radius: 8px; cursor: pointer; font-weight: bold; margin-bottom: 10px; font-size: 13px; }
+  .btn-del { background: #ef4444; color: #fff; border: none; padding: 8px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
+  .btn-mini { background: #8A43F9; color: #fff; border: none; padding: 7px 11px; border-radius: 8px; cursor: pointer; font-size: 12.5px; margin-left: 6px; }
   @media (max-width: 768px) {
     body { flex-direction: column; }
     .sidebar { width: 100%; border-left: none; border-bottom: 1px solid #1f2937; display: flex; overflow-x: auto; gap: 6px; padding: 10px; }
@@ -1575,32 +2631,73 @@ DASH_HTML = """
 <body>
 
 <div class="sidebar">
-  <div style="font-weight:bold; font-size:18px; color:#c084fc; padding:6px 10px 16px;">⚡ T31 Control</div>
-  <button type="button" class="tab-btn active" onclick="openTab('tickets', this)">🎫 التذاكر والاستمارات</button>
+  <div style="font-weight:bold; font-size:17px; color:#c084fc; padding:6px 10px 14px;">⚡ T31 Control</div>
+  <button type="button" class="tab-btn active" onclick="openTab('tickets', this)">🎫 التذاكر والبنلات</button>
+  <button type="button" class="tab-btn" onclick="openTab('reports', this)">🚨 البلاغات والتقديمات</button>
+  <button type="button" class="tab-btn" onclick="openTab('roles_auto', this)">🎭 الرياكشن رولز والآلي</button>
+  <button type="button" class="tab-btn" onclick="openTab('embeds', this)">📨 رسائل الأمبد</button>
+  <button type="button" class="tab-btn" onclick="openTab('commands_ctrl', this)">🎛️ التحكم بالأوامر</button>
   <button type="button" class="tab-btn" onclick="openTab('general', this)">⚙️ الرومات والرتب</button>
-  <button type="button" class="tab-btn" onclick="openTab('aliases', this)">⌨️ اختصارات الأوامر</button>
-  <button type="button" class="tab-btn" onclick="openTab('giveaway', this)">🎁 القيف أواي</button>
+  <button type="button" class="tab-btn" onclick="openTab('aliases', this)">⌨️ الاختصارات</button>
   <button type="button" class="tab-btn" onclick="openTab('welcome', this)">👋 الترحيب والمستويات</button>
-  <button type="button" class="tab-btn" onclick="openTab('security', this)">🛡️ الحماية والردود</button>
+  <button type="button" class="tab-btn" onclick="openTab('security', this)">🛡️ الرقابة والحماية</button>
+  <button type="button" class="tab-btn" onclick="openTab('giveaway', this)">🎁 القيف أواي</button>
 </div>
 
 <div class="main">
   <a href="/dashboard" style="color:#93c5fd; text-decoration:none; font-size:13px;">← العودة للسيرفرات</a>
-  <h2 style="margin:6px 0 16px;">لوحة تحكم السيرفر ({{ guild_id }})</h2>
+  <h2 style="margin:6px 0 14px;">لوحة تحكم السيرفر ({{ guild_id }})</h2>
   {% if msg %}<div class="alert">{{ msg }}</div>{% endif %}
 
   <form method="POST" action="/guild/{{ guild_id }}">
     <input type="hidden" name="form_type" value="save_settings">
 
+    <!-- تبويب التذاكر والبنلات المتعددة -->
     <div id="tab-tickets" class="tab-panel active">
       <div class="card">
-        <h3>📋 بنل التذاكر الرئيسي (/ticket)</h3>
-        <div class="grid-2">
-          <div><label>عنوان البنل</label><input name="panel_title" value="{{ cfg.panel.title }}"></div>
-          <div><label>لون الإيمبد (Hex)</label><input name="panel_color" value="{{ cfg.panel.color }}"></div>
+        <h3>🎛️ إدارة بنلات التذاكر (إضافة، نسخ، تعديل، حذف، أو إرسال/تحديث)</h3>
+        <button type="button" class="btn-add" onclick="addPanelCard()">➕ إنشاء بنل تذاكر جديد</button>
+        <div id="panels-container">
+          {% for p in cfg.ticket_panels %}
+          <div class="panel-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <strong>البنل: {{ p.name }} (ID: {{ p.id }})</strong>
+              <div>
+                <button type="button" class="btn-mini" onclick="clonePanelCard(this)">📋 Clone</button>
+                <button type="submit" name="action_panel_send" value="{{ p.id }}" class="btn-mini" style="background:#10b981;">📤 Send / Update</button>
+                <button type="button" class="btn-del" onclick="this.closest('.panel-box').remove()">🗑️ Delete</button>
+              </div>
+            </div>
+            <input type="hidden" name="panel_id[]" value="{{ p.id }}">
+            <input type="hidden" name="panel_sent_ch[]" value="{{ p.sent_channel_id or 0 }}">
+            <input type="hidden" name="panel_sent_msg[]" value="{{ p.sent_message_id or 0 }}">
+            <div class="grid-3">
+              <div><label>اسم البنل (Rename)</label><input name="panel_name[]" value="{{ p.name }}"></div>
+              <div><label>عنوان البنل</label><input name="panel_title[]" value="{{ p.title }}"></div>
+              <div><label>لون الإيمبد (Hex)</label><input name="panel_color[]" value="{{ p.color }}"></div>
+            </div>
+            <label>وصف البنل</label>
+            <textarea name="panel_description[]" rows="2">{{ p.description }}</textarea>
+            <div class="grid-3">
+              <div><label>رابط صورة البنل (اختياري)</label><input name="panel_image[]" value="{{ p.image_url or '' }}"></div>
+              <div>
+                <label>نمط العرض</label>
+                <select name="panel_style[]">
+                  <option value="dropdown" {% if p.style != 'buttons' %}selected{% endif %}>قائمة منسدلة (DropDown)</option>
+                  <option value="buttons" {% if p.style == 'buttons' %}selected{% endif %}>أزرار مباشرة (Buttons)</option>
+                </select>
+              </div>
+              <div><label>روم الترانسكريبت ID</label><input name="panel_transcript_ch[]" value="{{ p.transcript_channel_id or 0 }}"></div>
+            </div>
+            <label>الأقسام المفعّلة في هذا البنل (مفصولة بفاصلة: وسيط, تطوير, ألوان, دعم)</label>
+            <input name="panel_categories[]" value="{{ (p.categories or ['وسيط','تطوير','ألوان','دعم']) | join(', ') }}">
+            <div class="grid-2">
+              <div><label>رتبة الوسيط / تطوير / ألوان / دعم (IDs مفصولة بفاصلة)</label><input name="panel_roles_csv[]" value="{{ p.role_ids['وسيط'] }}, {{ p.role_ids['تطوير'] }}, {{ p.role_ids['ألوان'] }}, {{ p.role_ids['دعم'] }}"></div>
+              <div><label>كاتيجوري الوسيط / تطوير / ألوان / دعم (IDs مفصولة بفاصلة)</label><input name="panel_cats_csv[]" value="{{ p.category_ids['وسيط'] }}, {{ p.category_ids['تطوير'] }}, {{ p.category_ids['ألوان'] }}, {{ p.category_ids['دعم'] }}"></div>
+            </div>
+          </div>
+          {% endfor %}
         </div>
-        <label>وصف البنل</label>
-        <textarea name="panel_description" rows="2">{{ cfg.panel.description }}</textarea>
       </div>
 
       <div class="card">
@@ -1642,7 +2739,7 @@ DASH_HTML = """
           {% endfor %}
         </div>
 
-        <hr style="border:none; border-top:1px solid #1f2937; margin:16px 0;">
+        <hr style="border:none; border-top:1px solid #1f2937; margin:14px 0;">
         <button type="button" class="btn-add" onclick="addColorRow('rob-colors', 'rob_')">➕ إضافة لون لماب السرقة</button>
         <div id="rob-colors">
           {% for c in cfg.map_colors['ماب السرقة'] %}
@@ -1656,37 +2753,142 @@ DASH_HTML = """
       </div>
     </div>
 
-    <div id="tab-general" class="tab-panel">
+    <!-- تبويب البلاغات والتقديمات -->
+    <div id="tab-reports" class="tab-panel">
       <div class="card">
-        <h3>🆔 آيديات الرومات العامة</h3>
+        <h3>🚨 نظام البلاغات (/report وكليك يمين)</h3>
+        <div class="grid-3">
+          <div>
+            <label>تفعيل نظام البلاغات</label>
+            <select name="rep_enabled">
+              <option value="true" {% if cfg.reports.enabled %}selected{% endif %}>مفعّل</option>
+              <option value="false" {% if not cfg.reports.enabled %}selected{% endif %}>معطّل</option>
+            </select>
+          </div>
+          <div><label>شات البلاغات ID</label><input name="rep_channel_id" value="{{ cfg.reports.channel_id }}"></div>
+          <div><label>شات حالة البلاغ ID</label><input name="rep_status_channel_id" value="{{ cfg.reports.status_channel_id }}"></div>
+        </div>
+        <div class="grid-3">
+          <div>
+            <label>الإبلاغ عن الأعضاء</label>
+            <select name="rep_allow_users">
+              <option value="true" {% if cfg.reports.allow_users %}selected{% endif %}>مسموح</option>
+              <option value="false" {% if not cfg.reports.allow_users %}selected{% endif %}>معطّل</option>
+            </select>
+          </div>
+          <div>
+            <label>الإبلاغ عن الرسائل</label>
+            <select name="rep_allow_messages">
+              <option value="true" {% if cfg.reports.allow_messages %}selected{% endif %}>مسموح</option>
+              <option value="false" {% if not cfg.reports.allow_messages %}selected{% endif %}>معطّل</option>
+            </select>
+          </div>
+          <div><label>مدة الانتظار (دقائق)</label><input type="number" name="rep_cooldown_minutes" value="{{ cfg.reports.cooldown_minutes }}"></div>
+        </div>
         <div class="grid-2">
-          <div><label>البادئة (Prefix)</label><input name="prefix" value="{{ cfg.prefix }}"></div>
-          <div><label>روم إنشاء الفويس المؤقت (Create VC)</label><input name="create_vc_id" value="{{ cfg.create_vc_id }}"></div>
-          <div><label>روم التقييمات (Vouches)</label><input name="vouches_channel_id" value="{{ cfg.vouches_channel_id }}"></div>
-          <div><label>روم المستويات (Levels)</label><input name="level_channel_id" value="{{ cfg.level_channel_id }}"></div>
-          <div><label>روم سجل الإدارة والحماية (Mod Log)</label><input name="mod_log_channel_id" value="{{ cfg.mod_log_channel_id }}"></div>
+          <div><label>رتبة عند القبول ID</label><input name="rep_accept_role_id" value="{{ cfg.reports.accept_role_id }}"></div>
+          <div><label>رتبة عند الرفض ID</label><input name="rep_reject_role_id" value="{{ cfg.reports.reject_role_id }}"></div>
+        </div>
+        <div class="grid-3">
+          <div>
+            <label>إخفاء اسم المُبلِّغ</label>
+            <select name="rep_anonymous">
+              <option value="false" {% if not cfg.reports.anonymous_reporter %}selected{% endif %}>لا</option>
+              <option value="true" {% if cfg.reports.anonymous_reporter %}selected{% endif %}>نعم</option>
+            </select>
+          </div>
+          <div>
+            <label>تقديم سبب الرفض</label>
+            <select name="rep_require_reason">
+              <option value="true" {% if cfg.reports.require_reject_reason %}selected{% endif %}>مطلوب</option>
+              <option value="false" {% if not cfg.reports.require_reject_reason %}selected{% endif %}>اختياري</option>
+            </select>
+          </div>
+          <div><label>منشن الرتب (IDs مفصولة بفاصلة)</label><input name="rep_mention_roles" value="{{ (cfg.reports.mention_role_ids or []) | join(', ') }}"></div>
+        </div>
+        <div class="grid-2">
+          <div><label>رتب الإدارة المراجعة (IDs مفصولة بفاصلة)</label><input name="rep_staff_roles" value="{{ (cfg.reports.staff_role_ids or []) | join(', ') }}"></div>
+          <div><label>الرتب المحظورة من البلاغ (IDs مفصولة بفاصلة)</label><input name="rep_blocked_roles" value="{{ (cfg.reports.blocked_role_ids or []) | join(', ') }}"></div>
         </div>
       </div>
+
       <div class="card">
-        <h3>🛡️ رتب أقسام التذاكر (Role IDs)</h3>
-        <div class="grid-2">
-          <div><label>رتبة الوسيط</label><input name="role_وسيط" value="{{ cfg.role_ids['وسيط'] }}"></div>
-          <div><label>رتبة التطوير</label><input name="role_تطوير" value="{{ cfg.role_ids['تطوير'] }}"></div>
-          <div><label>رتبة الألوان</label><input name="role_ألوان" value="{{ cfg.role_ids['ألوان'] }}"></div>
-          <div><label>رتبة الدعم الفني</label><input name="role_دعم" value="{{ cfg.role_ids['دعم'] }}"></div>
-        </div>
+        <h3>📝 نماذج التقديمات (يُرسل بنلها عبر /apply_panel)</h3>
+        <label>أدخل كل نموذج في سطر: اسم التقديم | روم الاستقبال ID | سؤال1, سؤال2, سؤال3</label>
+        <textarea name="applications_raw" rows="5">{{ applications_text }}</textarea>
       </div>
+    </div>
+
+    <!-- تبويب الرياكشن رولز والإجراءات الآلية -->
+    <div id="tab-roles_auto" class="tab-panel">
       <div class="card">
-        <h3>📁 كاتيجوريز أقسام التذاكر (Category IDs)</h3>
-        <div class="grid-2">
-          <div><label>كاتيجوري الوسيط</label><input name="cat_وسيط" value="{{ cfg.category_ids['وسيط'] }}"></div>
-          <div><label>كاتيجوري التطوير</label><input name="cat_تطوير" value="{{ cfg.category_ids['تطوير'] }}"></div>
-          <div><label>كاتيجوري الألوان</label><input name="cat_ألوان" value="{{ cfg.category_ids['ألوان'] }}"></div>
-          <div><label>كاتيجوري الدعم الفني</label><input name="cat_دعم" value="{{ cfg.category_ids['دعم'] }}"></div>
+        <h3>🎭 رياكشن رولز (Reaction Roles)</h3>
+        <label>كل سطر: آيدي الرسالة | الإيموجي | آيدي الرتبة</label>
+        <textarea name="reaction_roles_raw" rows="4">{{ reaction_roles_text }}</textarea>
+      </div>
+
+      <div class="card">
+        <h3>🔗 الإجراءات الآلية (Automation)</h3>
+        <label>كل سطر: حدث (member_join أو message_contains) | إجراء (send_message أو add_role) | كلمة/قيمة | روم الإخراج ID | النص</label>
+        <textarea name="automations_raw" rows="5">{{ automations_text }}</textarea>
+      </div>
+    </div>
+
+    <!-- تبويب رسائل الأمبد -->
+    <div id="tab-embeds" class="tab-panel">
+      <div class="card">
+        <h3>📨 إنشاء / إرسال / تعديل رسالة أمبد</h3>
+        <div class="grid-3">
+          <div><label>آيدي الروم</label><input name="emb_channel_id"></div>
+          <div><label>آيدي رسالة سابقة لتعديلها (اختياري)</label><input name="emb_edit_msg_id"></div>
+          <div><label>لون الأمبد (Hex)</label><input name="emb_color" value="#8A43F9"></div>
+        </div>
+        <label>عنوان الأمبد</label>
+        <input name="emb_title">
+        <label>وصف الأمبد</label>
+        <textarea name="emb_desc" rows="3"></textarea>
+        <label>رابط صورة (اختياري)</label>
+        <input name="emb_image">
+        <button type="submit" name="action_send_embed" value="1" class="btn-save" style="background:linear-gradient(135deg,#8A43F9,#6D28D9);">📤 إرسال / تعديل الأمبد الآن</button>
+      </div>
+    </div>
+
+    <!-- تبويب التحكم بالأوامر -->
+    <div id="tab-commands_ctrl" class="tab-panel">
+      <div class="card">
+        <h3>🎛️ تفعيل أو تعطيل الأوامر</h3>
+        <div class="grid-3">
+          {% for cmd_k in all_commands %}
+          <label style="display:flex; align-items:center; gap:8px; background:#0c1322; padding:8px; border-radius:8px; margin:0;">
+            <input type="checkbox" name="enabled_cmds[]" value="{{ cmd_k }}" {% if cmd_k not in cfg.disabled_commands %}checked{% endif %} style="width:auto;">
+            <span>{{ cmd_k }}</span>
+          </label>
+          {% endfor %}
         </div>
       </div>
     </div>
 
+    <!-- تبويب الرومات والرتب -->
+    <div id="tab-general" class="tab-panel">
+      <div class="card">
+        <h3>🆔 آيديات الرومات العامة وسجل الإشراف</h3>
+        <div class="grid-3">
+          <div><label>البادئة (Prefix)</label><input name="prefix" value="{{ cfg.prefix }}"></div>
+          <div><label>روم إنشاء الفويس المؤقت</label><input name="create_vc_id" value="{{ cfg.create_vc_id }}"></div>
+          <div><label>روم التقييمات (Vouches)</label><input name="vouches_channel_id" value="{{ cfg.vouches_channel_id }}"></div>
+          <div><label>روم المستويات (Levels)</label><input name="level_channel_id" value="{{ cfg.level_channel_id }}"></div>
+          <div><label>روم سجل الإشراف (Mod Log)</label><input name="mod_log_channel_id" value="{{ cfg.mod_log_channel_id }}"></div>
+          <div><label>لون أمبد سجل الإشراف</label><input name="mod_log_color" value="{{ cfg.mod_log_color or '#8A43F9' }}"></div>
+        </div>
+        <label>تفعيل نظام الإشراف وسجلات الإشراف</label>
+        <select name="moderation_enabled">
+          <option value="true" {% if cfg.moderation_enabled %}selected{% endif %}>مفعّل</option>
+          <option value="false" {% if not cfg.moderation_enabled %}selected{% endif %}>معطّل</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- تبويب الاختصارات -->
     <div id="tab-aliases" class="tab-panel">
       <div class="card">
         <h3>⌨️ تخصيص اختصارات الأوامر (مفصولة بفاصلة ,)</h3>
@@ -1701,6 +2903,7 @@ DASH_HTML = """
       </div>
     </div>
 
+    <!-- تبويب الترحيب والمستويات -->
     <div id="tab-welcome" class="tab-panel">
       <div class="card">
         <h3>👋 الترحيب والرتبة التلقائية</h3>
@@ -1732,46 +2935,40 @@ DASH_HTML = """
       </div>
     </div>
 
+    <!-- تبويب الرقابة والحماية -->
     <div id="tab-security" class="tab-panel">
       <div class="card">
-        <h3>🛡️ الحماية (Anti-Nuke & Anti-Raid & Anti-Link)</h3>
-        <div class="grid-2">
-          <div>
-            <label>حماية التخريب (Anti-Nuke)</label>
-            <select name="anti_nuke_enabled">
-              <option value="true" {% if cfg.security.anti_nuke_enabled %}selected{% endif %}>مفعّل</option>
-              <option value="false" {% if not cfg.security.anti_nuke_enabled %}selected{% endif %}>معطّل</option>
-            </select>
-          </div>
-          <div>
-            <label>الإجراء</label>
-            <select name="anti_nuke_action">
-              <option value="ban" {% if cfg.security.anti_nuke_action == 'ban' %}selected{% endif %}>حظر (Ban)</option>
-              <option value="kick" {% if cfg.security.anti_nuke_action == 'kick' %}selected{% endif %}>طرد (Kick)</option>
-              <option value="strip_roles" {% if cfg.security.anti_nuke_action == 'strip_roles' %}selected{% endif %}>سحب الرتب</option>
-            </select>
-          </div>
-          <div>
-            <label>حماية هجوم الدخول (Anti-Raid)</label>
-            <select name="anti_raid_enabled">
-              <option value="true" {% if cfg.security.anti_raid_enabled %}selected{% endif %}>مفعّل</option>
-              <option value="false" {% if not cfg.security.anti_raid_enabled %}selected{% endif %}>معطّل</option>
-            </select>
-          </div>
-          <div>
-            <label>منع الروابط (Anti-Link)</label>
-            <select name="anti_link_enabled">
-              <option value="true" {% if cfg.security.anti_link_enabled %}selected{% endif %}>مفعّل</option>
-              <option value="false" {% if not cfg.security.anti_link_enabled %}selected{% endif %}>معطّل</option>
-            </select>
-          </div>
+        <h3>🛡️ الرقابة التلقائية (Auto-Mod)</h3>
+        <div class="grid-3">
+          <div><label>الكلمات السيئة</label><select name="anti_badwords_enabled"><option value="false" {% if not cfg.security.anti_badwords_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_badwords_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>الرسائل المتكررة</label><select name="anti_repeat_enabled"><option value="false" {% if not cfg.security.anti_repeat_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_repeat_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>منع روابط السيرفرات</label><select name="anti_invite_enabled"><option value="false" {% if not cfg.security.anti_invite_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_invite_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>منع الروابط</label><select name="anti_link_enabled"><option value="false" {% if not cfg.security.anti_link_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_link_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>الإيموجيز الجماعية</label><select name="anti_mass_emoji_enabled"><option value="false" {% if not cfg.security.anti_mass_emoji_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_mass_emoji_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>المنشنات الجماعية</label><select name="anti_mass_mention_enabled"><option value="false" {% if not cfg.security.anti_mass_mention_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_mass_mention_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>منع سبام الرسائل</label><select name="anti_spam_enabled"><option value="false" {% if not cfg.security.anti_spam_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_spam_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>منع الفواصل الكثيرة</label><select name="anti_mass_lines_enabled"><option value="false" {% if not cfg.security.anti_mass_lines_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_mass_lines_enabled %}selected{% endif %}>مفعّل</option></select></div>
+          <div><label>حظر العناوين النصية</label><select name="anti_headers_enabled"><option value="false" {% if not cfg.security.anti_headers_enabled %}selected{% endif %}>معطّل</option><option value="true" {% if cfg.security.anti_headers_enabled %}selected{% endif %}>مفعّل</option></select></div>
+        </div>
+        <label>قائمة الكلمات السيئة (مفصولة بفاصلة)</label>
+        <input name="badwords_list" value="{{ (cfg.security.badwords_list or []) | join(', ') }}">
+        <label>الرومات المعطلة من الرقابة (IDs مفصولة بفاصلة)</label>
+        <input name="ignored_automod_channels" value="{{ (cfg.security.ignored_automod_channels or []) | join(', ') }}">
+      </div>
+
+      <div class="card">
+        <h3>🔒 حماية التخريب وهجوم الدخول (Anti-Nuke & Anti-Raid)</h3>
+        <div class="grid-3">
+          <div><label>Anti-Nuke</label><select name="anti_nuke_enabled"><option value="true" {% if cfg.security.anti_nuke_enabled %}selected{% endif %}>مفعّل</option><option value="false" {% if not cfg.security.anti_nuke_enabled %}selected{% endif %}>معطّل</option></select></div>
+          <div><label>الإجراء</label><select name="anti_nuke_action"><option value="ban" {% if cfg.security.anti_nuke_action == 'ban' %}selected{% endif %}>حظر</option><option value="kick" {% if cfg.security.anti_nuke_action == 'kick' %}selected{% endif %}>طرد</option><option value="strip_roles" {% if cfg.security.anti_nuke_action == 'strip_roles' %}selected{% endif %}>سحب الرتب</option></select></div>
+          <div><label>Anti-Raid</label><select name="anti_raid_enabled"><option value="true" {% if cfg.security.anti_raid_enabled %}selected{% endif %}>مفعّل</option><option value="false" {% if not cfg.security.anti_raid_enabled %}selected{% endif %}>معطّل</option></select></div>
         </div>
         <div class="grid-3">
-          <div><label>حد القنوات (10 ثوانٍ)</label><input type="number" name="channel_limit" value="{{ cfg.security.channel_limit }}"></div>
-          <div><label>حد الرولات والحظر (10 ثوانٍ)</label><input type="number" name="role_limit" value="{{ cfg.security.role_limit }}"></div>
-          <div><label>حد دخول الأعضاء (Raid)</label><input type="number" name="join_limit" value="{{ cfg.security.join_limit }}"></div>
+          <div><label>حد القنوات</label><input type="number" name="channel_limit" value="{{ cfg.security.channel_limit }}"></div>
+          <div><label>حد الرولات والحظر</label><input type="number" name="role_limit" value="{{ cfg.security.role_limit }}"></div>
+          <div><label>حد دخول الأعضاء</label><input type="number" name="join_limit" value="{{ cfg.security.join_limit }}"></div>
         </div>
-        <label>القائمة البيضاء (آيديات مفصولة بفاصلة)</label>
+        <label>القائمة البيضاء (IDs مفصولة بفاصلة)</label>
         <input name="whitelist_ids" value="{{ whitelist_text }}">
       </div>
 
@@ -1817,6 +3014,56 @@ function addColorRow(containerId, prefix) {
       <button type="button" class="btn-del" onclick="this.closest('.color-row').remove()">🗑️</button>
     </div>
   `);
+}
+function addPanelCard() {
+  const pid = 'p_' + Date.now();
+  const c = document.getElementById('panels-container');
+  c.insertAdjacentHTML('beforeend', `
+    <div class="panel-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong>بنل جديد (ID: ${pid})</strong>
+        <div>
+          <button type="button" class="btn-mini" onclick="clonePanelCard(this)">📋 Clone</button>
+          <button type="button" class="btn-del" onclick="this.closest('.panel-box').remove()">🗑️ Delete</button>
+        </div>
+      </div>
+      <input type="hidden" name="panel_id[]" value="${pid}">
+      <input type="hidden" name="panel_sent_ch[]" value="0">
+      <input type="hidden" name="panel_sent_msg[]" value="0">
+      <div class="grid-3">
+        <div><label>اسم البنل</label><input name="panel_name[]" value="بنل جديد"></div>
+        <div><label>عنوان البنل</label><input name="panel_title[]" value="🎫 نظام التذاكر"></div>
+        <div><label>لون الإيمبد (Hex)</label><input name="panel_color[]" value="#6A0DAD"></div>
+      </div>
+      <label>وصف البنل</label>
+      <textarea name="panel_description[]" rows="2">اختر الخدمة المطلوبة من الأسفل.</textarea>
+      <div class="grid-3">
+        <div><label>رابط صورة البنل (اختياري)</label><input name="panel_image[]" value=""></div>
+        <div><label>نمط العرض</label><select name="panel_style[]"><option value="dropdown">قائمة منسدلة (DropDown)</option><option value="buttons">أزرار مباشرة (Buttons)</option></select></div>
+        <div><label>روم الترانسكريبت ID</label><input name="panel_transcript_ch[]" value="0"></div>
+      </div>
+      <label>الأقسام المفعّلة (وسيط, تطوير, ألوان, دعم)</label>
+      <input name="panel_categories[]" value="وسيط, تطوير, ألوان, دعم">
+      <div class="grid-2">
+        <div><label>رتب الأقسام (4 IDs مفصولة بفاصلة)</label><input name="panel_roles_csv[]" value="0, 0, 0, 0"></div>
+        <div><label>كاتيجوريز الأقسام (4 IDs مفصولة بفاصلة)</label><input name="panel_cats_csv[]" value="0, 0, 0, 0"></div>
+      </div>
+    </div>
+  `);
+}
+function clonePanelCard(btn) {
+  const box = btn.closest('.panel-box');
+  const clone = box.cloneNode(true);
+  const newId = 'p_' + Date.now();
+  const idInput = clone.querySelector('input[name="panel_id[]"]');
+  if (idInput) idInput.value = newId;
+  const scInput = clone.querySelector('input[name="panel_sent_ch[]"]');
+  const smInput = clone.querySelector('input[name="panel_sent_msg[]"]');
+  if (scInput) scInput.value = '0';
+  if (smInput) smInput.value = '0';
+  const titleEl = clone.querySelector('strong');
+  if (titleEl) titleEl.textContent = 'نسخة بنل (ID: ' + newId + ')';
+  box.parentNode.appendChild(clone);
 }
 </script>
 </body>
@@ -1879,6 +3126,43 @@ async def launch_dashboard_giveaway(guild_id: int, channel_id: int, duration_str
     asyncio.create_task(run_giveaway_timer(ch, msg.id, seconds))
 
 
+async def send_or_edit_dashboard_embed(guild_id: int, ch_id: int, edit_msg_id: int, title: str, desc: str, color_hex: str, img_url: str):
+    guild = bot.get_guild(guild_id)
+    ch = guild.get_channel(ch_id) if guild else None
+    if not isinstance(ch, discord.TextChannel):
+        return False
+    emb = discord.Embed(title=title or None, description=desc or None, color=parse_hex_color(color_hex, 0x8A43F9))
+    if img_url and (img_url.startswith("http://") or img_url.startswith("https://")):
+        emb.set_image(url=img_url)
+    if edit_msg_id:
+        try:
+            m = await ch.fetch_message(edit_msg_id)
+            await m.edit(embed=emb)
+            return True
+        except Exception:
+            pass
+    await ch.send(embed=emb)
+    return True
+
+
+async def send_or_update_ticket_panel_msg(guild_id: int, panel_dict: dict):
+    guild = bot.get_guild(guild_id)
+    if not guild:
+        return None
+    sent_ch_id = int(panel_dict.get("sent_channel_id") or 0)
+    sent_msg_id = int(panel_dict.get("sent_message_id") or 0)
+    if sent_ch_id and sent_msg_id:
+        ch = guild.get_channel(sent_ch_id)
+        if isinstance(ch, discord.TextChannel):
+            try:
+                m = await ch.fetch_message(sent_msg_id)
+                await m.edit(embed=build_panel_embed(panel_dict), view=MainTicketView(panel_dict))
+                return (sent_ch_id, sent_msg_id)
+            except Exception:
+                pass
+    return None
+
+
 @app.route("/guild/<int:guild_id>", methods=["GET", "POST"])
 def manage_guild(guild_id: int):
     if "discord_token" not in session:
@@ -1895,7 +3179,68 @@ def manage_guild(guild_id: int):
             if gw_ch and bot.loop.is_running():
                 asyncio.run_coroutine_threadsafe(launch_dashboard_giveaway(guild_id, gw_ch, gw_dur, gw_win, gw_prize, gw_req), bot.loop)
                 status_msg = "🎉 تم بدء القيف أواي بنجاح!"
+        elif request.form.get("action_send_embed"):
+            ech = int(request.form.get("emb_channel_id") or 0)
+            emsg = int(request.form.get("emb_edit_msg_id") or 0)
+            if ech and bot.loop.is_running():
+                fut = asyncio.run_coroutine_threadsafe(
+                    send_or_edit_dashboard_embed(
+                        guild_id, ech, emsg,
+                        request.form.get("emb_title", ""),
+                        request.form.get("emb_desc", ""),
+                        request.form.get("emb_color", "#8A43F9"),
+                        request.form.get("emb_image", "").strip(),
+                    ),
+                    bot.loop,
+                )
+                ok = fut.result(timeout=10)
+                status_msg = "✅ تم إرسال/تعديل رسالة الأمبد!" if ok else "⚠️ تأكد من آيدي الروم وصلاحيات البوت."
         else:
+            p_ids = request.form.getlist("panel_id[]")
+            p_names = request.form.getlist("panel_name[]")
+            p_titles = request.form.getlist("panel_title[]")
+            p_colors = request.form.getlist("panel_color[]")
+            p_descs = request.form.getlist("panel_description[]")
+            p_imgs = request.form.getlist("panel_image[]")
+            p_styles = request.form.getlist("panel_style[]")
+            p_tr_chs = request.form.getlist("panel_transcript_ch[]")
+            p_cats_raw = request.form.getlist("panel_categories[]")
+            p_roles_csv = request.form.getlist("panel_roles_csv[]")
+            p_cats_csv = request.form.getlist("panel_cats_csv[]")
+            p_sent_chs = request.form.getlist("panel_sent_ch[]")
+            p_sent_msgs = request.form.getlist("panel_sent_msg[]")
+
+            cat_keys = ["وسيط", "تطوير", "ألوان", "دعم"]
+            panels_list = []
+            for i, pid in enumerate(p_ids):
+                r_parts = [int(x.strip()) if x.strip().isdigit() else 0 for x in (p_roles_csv[i] if i < len(p_roles_csv) else "0,0,0,0").split(",")]
+                c_parts = [int(x.strip()) if x.strip().isdigit() else 0 for x in (p_cats_csv[i] if i < len(p_cats_csv) else "0,0,0,0").split(",")]
+                while len(r_parts) < 4:
+                    r_parts.append(0)
+                while len(c_parts) < 4:
+                    c_parts.append(0)
+                selected_cats = [x.strip() for x in re.split(r"[,،]", (p_cats_raw[i] if i < len(p_cats_raw) else "وسيط, تطوير, ألوان, دعم")) if x.strip() in cat_keys]
+                panels_list.append({
+                    "id": pid.strip() or f"p_{i}",
+                    "name": (p_names[i] if i < len(p_names) else "بنل").strip(),
+                    "title": (p_titles[i] if i < len(p_titles) else DEFAULT_PANEL_ITEM["title"]).strip(),
+                    "color": (p_colors[i] if i < len(p_colors) else "#6A0DAD").strip(),
+                    "description": (p_descs[i] if i < len(p_descs) else DEFAULT_PANEL_ITEM["description"]).strip(),
+                    "image_url": (p_imgs[i] if i < len(p_imgs) else "").strip(),
+                    "style": p_styles[i] if i < len(p_styles) else "dropdown",
+                    "transcript_channel_id": int(p_tr_chs[i] or 0) if i < len(p_tr_chs) else 0,
+                    "allow_claim": True,
+                    "allow_close": True,
+                    "categories": selected_cats or cat_keys,
+                    "role_ids": {cat_keys[k]: r_parts[k] for k in range(4)},
+                    "category_ids": {cat_keys[k]: c_parts[k] for k in range(4)},
+                    "sent_channel_id": int(p_sent_chs[i] or 0) if i < len(p_sent_chs) else 0,
+                    "sent_message_id": int(p_sent_msgs[i] or 0) if i < len(p_sent_msgs) else 0,
+                })
+
+            if not panels_list:
+                panels_list = [copy.deepcopy(DEFAULT_PANEL_ITEM)]
+
             jump_labels = request.form.getlist("jump_label[]")
             jump_emojis = request.form.getlist("jump_emoji[]")
             rob_labels = request.form.getlist("rob_label[]")
@@ -1943,33 +3288,54 @@ def manage_guild(guild_id: int):
                     if lk.strip().isdigit() and rv.strip().isdigit():
                         level_roles_dict[lk.strip()] = int(rv.strip())
 
-            wl_list = [x.strip() for x in request.form.get("whitelist_ids", "").split(",") if x.strip().isdigit()]
+            rr_list = []
+            for line in request.form.get("reaction_roles_raw", "").splitlines():
+                parts = [x.strip() for x in line.split("|")]
+                if len(parts) >= 3 and parts[0].isdigit() and parts[2].isdigit():
+                    rr_list.append({"message_id": parts[0], "emoji": parts[1], "role_id": int(parts[2])})
+
+            auto_list = []
+            for line in request.form.get("automations_raw", "").splitlines():
+                parts = [x.strip() for x in line.split("|")]
+                if len(parts) >= 2:
+                    auto_list.append({
+                        "enabled": True,
+                        "event": parts[0],
+                        "action": parts[1],
+                        "keyword": parts[2] if len(parts) > 2 else "",
+                        "role_id": int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0,
+                        "output_channel_id": int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0,
+                        "text": parts[4] if len(parts) > 4 else (parts[2] if len(parts) > 2 else ""),
+                    })
+
+            apps_list = []
+            for idx_a, line in enumerate(request.form.get("applications_raw", "").splitlines()):
+                parts = [x.strip() for x in line.split("|")]
+                if len(parts) >= 3 and parts[1].isdigit():
+                    qs = [q.strip() for q in re.split(r"[,،]", parts[2]) if q.strip()][:5]
+                    apps_list.append({"id": f"app_{idx_a}_{parts[0][:10]}", "name": parts[0], "channel_id": int(parts[1]), "description": f"نموذج تقديم {parts[0]}", "questions": qs or ["لماذا تريد التقديم؟"]})
+
+            enabled_set = set(request.form.getlist("enabled_cmds[]"))
+            disabled_cmds = [c for c in ALL_MANAGED_COMMANDS if c not in enabled_set]
+
+            wl_list = [x.strip() for x in re.split(r"[,،]", request.form.get("whitelist_ids", "")) if x.strip().isdigit()]
+            bwords = [x.strip() for x in re.split(r"[,،]", request.form.get("badwords_list", "")) if x.strip()]
+            ign_chs = [int(x.strip()) for x in re.split(r"[,،]", request.form.get("ignored_automod_channels", "")) if x.strip().isdigit()]
             role_lim = int(request.form.get("role_limit") or 3)
+
+            def _parse_id_list(field_name):
+                return [int(x.strip()) for x in re.split(r"[,،]", request.form.get(field_name, "")) if x.strip().isdigit()]
 
             updated = {
                 "prefix": request.form.get("prefix", "!").strip() or "!",
                 "mod_log_channel_id": int(request.form.get("mod_log_channel_id") or 0),
+                "mod_log_color": request.form.get("mod_log_color", "#8A43F9").strip() or "#8A43F9",
+                "moderation_enabled": request.form.get("moderation_enabled", "true") == "true",
                 "vouches_channel_id": int(request.form.get("vouches_channel_id") or 0),
                 "level_channel_id": int(request.form.get("level_channel_id") or 0),
                 "create_vc_id": int(request.form.get("create_vc_id") or 0),
-                "panel": {
-                    "title": request.form.get("panel_title", DEFAULT_CONFIG["panel"]["title"]),
-                    "description": request.form.get("panel_description", DEFAULT_CONFIG["panel"]["description"]),
-                    "color": request.form.get("panel_color", "#6A0DAD"),
-                },
+                "ticket_panels": panels_list,
                 "modals": modals_updated,
-                "role_ids": {
-                    "وسيط": int(request.form.get("role_وسيط") or 0),
-                    "تطوير": int(request.form.get("role_تطوير") or 0),
-                    "ألوان": int(request.form.get("role_ألوان") or 0),
-                    "دعم": int(request.form.get("role_دعم") or 0),
-                },
-                "category_ids": {
-                    "وسيط": int(request.form.get("cat_وسيط") or 0),
-                    "تطوير": int(request.form.get("cat_تطوير") or 0),
-                    "ألوان": int(request.form.get("cat_ألوان") or 0),
-                    "دعم": int(request.form.get("cat_دعم") or 0),
-                },
                 "map_colors": {
                     "ماب النط": jump_list,
                     "ماب السرقة": rob_list,
@@ -1988,6 +3354,26 @@ def manage_guild(guild_id: int):
                 "level_roles": level_roles_dict,
                 "custom_aliases": aliases_updated,
                 "auto_replies": auto_replies_dict,
+                "disabled_commands": disabled_cmds,
+                "reports": {
+                    "enabled": request.form.get("rep_enabled", "true") == "true",
+                    "allow_users": request.form.get("rep_allow_users", "true") == "true",
+                    "allow_messages": request.form.get("rep_allow_messages", "true") == "true",
+                    "channel_id": int(request.form.get("rep_channel_id") or 0),
+                    "status_channel_id": int(request.form.get("rep_status_channel_id") or 0),
+                    "mention_role_ids": _parse_id_list("rep_mention_roles"),
+                    "cooldown_enabled": True,
+                    "cooldown_minutes": int(request.form.get("rep_cooldown_minutes") or 5),
+                    "accept_role_id": int(request.form.get("rep_accept_role_id") or 0),
+                    "reject_role_id": int(request.form.get("rep_reject_role_id") or 0),
+                    "anonymous_reporter": request.form.get("rep_anonymous", "false") == "true",
+                    "require_reject_reason": request.form.get("rep_require_reason", "true") == "true",
+                    "staff_role_ids": _parse_id_list("rep_staff_roles"),
+                    "blocked_role_ids": _parse_id_list("rep_blocked_roles"),
+                },
+                "reaction_roles": rr_list,
+                "automations": auto_list,
+                "applications": apps_list,
                 "security": {
                     "anti_nuke_enabled": request.form.get("anti_nuke_enabled") == "true",
                     "anti_nuke_action": request.form.get("anti_nuke_action", "ban"),
@@ -1997,9 +3383,30 @@ def manage_guild(guild_id: int):
                     "anti_raid_enabled": request.form.get("anti_raid_enabled") == "true",
                     "join_limit": int(request.form.get("join_limit") or 6),
                     "anti_link_enabled": request.form.get("anti_link_enabled") == "true",
+                    "anti_invite_enabled": request.form.get("anti_invite_enabled") == "true",
+                    "anti_spam_enabled": request.form.get("anti_spam_enabled") == "true",
+                    "anti_repeat_enabled": request.form.get("anti_repeat_enabled") == "true",
+                    "anti_badwords_enabled": request.form.get("anti_badwords_enabled") == "true",
+                    "badwords_list": bwords,
+                    "anti_mass_mention_enabled": request.form.get("anti_mass_mention_enabled") == "true",
+                    "anti_mass_emoji_enabled": request.form.get("anti_mass_emoji_enabled") == "true",
+                    "anti_mass_lines_enabled": request.form.get("anti_mass_lines_enabled") == "true",
+                    "anti_headers_enabled": request.form.get("anti_headers_enabled") == "true",
+                    "ignored_automod_channels": ign_chs,
                     "whitelist_ids": wl_list,
                 },
             }
+
+            send_pid = request.form.get("action_panel_send")
+            if send_pid and bot.loop.is_running():
+                target_p = next((p for p in panels_list if p.get("id") == send_pid), None)
+                if target_p and target_p.get("sent_channel_id"):
+                    fut = asyncio.run_coroutine_threadsafe(send_or_update_ticket_panel_msg(guild_id, target_p), bot.loop)
+                    try:
+                        fut.result(timeout=8)
+                    except Exception:
+                        pass
+
             save_guild_config(guild_id, updated)
             status_msg = "✅ تم حفظ جميع التعديلات في قاعدة البيانات بنجاح!"
 
@@ -2007,14 +3414,27 @@ def manage_guild(guild_id: int):
     auto_replies_text = "\n".join(f"{k} = {v}" for k, v in (cfg.get("auto_replies") or {}).items())
     level_roles_text = "\n".join(f"{k} = {v}" for k, v in (cfg.get("level_roles") or {}).items())
     whitelist_text = ", ".join(str(x) for x in cfg.get("security", {}).get("whitelist_ids", []))
+    reaction_roles_text = "\n".join(f"{r.get('message_id')} | {r.get('emoji')} | {r.get('role_id')}" for r in (cfg.get("reaction_roles") or []))
+    automations_text = "\n".join(
+        f"{a.get('event')} | {a.get('action')} | {a.get('role_id') or a.get('keyword') or ''} | {a.get('output_channel_id') or ''} | {a.get('text') or ''}"
+        for a in (cfg.get("automations") or [])
+    )
+    applications_text = "\n".join(
+        f"{ap.get('name')} | {ap.get('channel_id')} | {', '.join(ap.get('questions') or [])}"
+        for ap in (cfg.get("applications") or [])
+    )
 
     return render_template_string(
         DASH_HTML,
         guild_id=guild_id,
         cfg=cfg,
+        all_commands=ALL_MANAGED_COMMANDS,
         auto_replies_text=auto_replies_text,
         level_roles_text=level_roles_text,
         whitelist_text=whitelist_text,
+        reaction_roles_text=reaction_roles_text,
+        automations_text=automations_text,
+        applications_text=applications_text,
         msg=status_msg,
     )
 
