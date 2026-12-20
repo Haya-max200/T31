@@ -458,8 +458,8 @@ intents.message_content = True
 intents.members = True
 intents.voice_states = True
 intents.reactions = True
-
-bot = commands.Bot(command_prefix=get_dynamic_prefix, intents=intents, help_command=None)async def send_mod_log(guild: discord.Guild, title: str, description: str, color=None):
+bot = commands.Bot(command_prefix=get_dynamic_prefix, intents=intents, help_command=None)
+async def send_mod_log(guild: discord.Guild, title: str, description: str, color=None):
     cfg = get_guild_config(guild.id)
     if not cfg.get("moderation_enabled", True):
         return
