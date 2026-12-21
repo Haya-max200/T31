@@ -155,7 +155,7 @@ def save_level(guild_id: int, user_id: int, data: dict):
     if db is None:
         memory_levels[key] = data
     else:
-        db.user_levels.update_one({"_id": key}, {"$set": data}, upsert=True  
+        db.user_levels.update_one({"_id": key}, {"$set": data}, upsert=True) 
 # ╔══════════════════════════════════════╗
 # ║           3. نظام التذاكر            ║
 # ╚══════════════════════════════════════╝
