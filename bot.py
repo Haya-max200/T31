@@ -1851,6 +1851,161 @@ def tickets_page(guild_id):
 PAGE = PAGE.replace("<h1>{{name}}</h1>",
                     '<h1>{{name}}</h1><a href="{{request.path}}/tickets">🎫 إدارة أقسام التذاكر</a>')
 # ╔══════════════════════════════════════╗
+# ║          شكل التذاكر الفخم           ║
+# ╚══════════════════════════════════════╝
+BLUE, GREEN, RED = 0x5865F2, 0x57F287, 0xED4245
+CLAIMED = "📌 المستلم"
+
+def box(text, color=BLUE, title=None):
+    return discord.Embed(title=title, description=text, color=color)
+
+def one_line(value, limit=600):
+    return " ".join(str(value).split())[:limit]
+
+async def open_ticket(i, key, fields):
+    await i.response.defer(ephemeral=True)
+    guild, sec = i.guild, get_sections(i.guild.id)[key]
+    mine = [c for c in guild.text_channels if (c.topic or "") == f"ticket:{key}:{i.user.id}"]
+    if sec["limit"] and len(mine) >= sec["limit"]:
+        return await i.followup.send(embed=box(f"⚠️ عندك تكت مفتوح: {mine[0].mention}", RED), ephemeral=True)
+    roles = [r for r in (guild.get_role(int(x)) for x in sec["roles"]) if r]
+    partner = None
+    if sec["partner"]:
+        names = [str(v).strip().strip("<@!>").lower() for _, v in fields]
+        partner = discord.utils.find(lambda m: m.name.lower() in names or str(m.id) in names, guild.members)
+    overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=False)}
+    for who in [guild.me, i.user, partner, *roles]:
+        if who:
+            overwrites[who] = FULL_ACCESS
+    number = next_ticket_number(guild.id, key)
+    name = sec["name"].replace("{section}", sec["title"] if key.startswith("s") else key)
+    name = name.replace("{num}", f"{number:03d}").replace("{user}", i.user.name)
+    channel = await guild.create_text_channel(
+        name[:100], category=guild.get_channel(int(sec["category"] or 0)),
+        overwrites=overwrites, topic=f"ticket:{key}:{i.user.id}")
+
+    details = "\n".join(
+        f"✍️ __{label.removeprefix('وش ').rstrip('؟')}: {one_line(value)}__" for label, value in fields)
+    if sec["welcome"]:
+        text = sec["welcome"].replace("{user}", i.user.mention).replace("{num}", str(number))
+    elif key == "وسيط":
+        text = (f"__أهلاً بك {i.user.mention} في تذكرتك رقم #{number}__\n"
+                f"الطرف الثاني: {partner.mention if partner else 'لم يتم العثور عليه'}")
+    else:
+        text = (f"👥 __- عزيزي العضو : {i.user.mention} .__\n\n"
+                f"🧑‍💼 __- مرحباً بك في تذكرة {sec['title']}، نرجو منك التحلي بالصبر والإنتظار "
+                "حتى يتم إستلام تذكرتك، وبينما تنتظر قم بكتابة مُبتغاك .__\n\n"
+                "( مع تمنياتنا لكم بالتوفيق )")
+    embed = box(f"{text}\n\n**{sec['emoji']} تفاصيل الطلب:**\n{details}"[:4096], hex_color(sec["color"]))
+    embed.set_thumbnail(url=i.user.display_avatar.url)
+    if guild.icon:
+        embed.set_footer(text=guild.name, icon_url=guild.icon.url)
+
+    head = " ".join(r.mention for r in roles) if sec["ping"] else ""
+    people = " ".join(u.mention for u in (i.user, partner) if u)
+    await channel.send(f"{head} - {people}" if head else people, embed=embed, view=TicketControlView())
+    await i.followup.send(embed=box(f"✅ تم فتح تذكرتك: {channel.mention}", GREEN), ephemeral=True)
+
+class TicketControlView(View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    async def interaction_check(self, i):
+        if is_ticket_staff(i.user, i.channel):
+            return True
+        await i.response.send_message(embed=box("❌ هذا الزر لرتبة القسم فقط.", RED), ephemeral=True)
+        return False
+
+    @discord.ui.button(label="إستلام التذكرة", style=discord.ButtonStyle.primary, custom_id="claim_ticket")
+    async def claim(self, i, _):
+        embed = i.message.embeds[0]
+        if any(f.name == CLAIMED for f in embed.fields):
+            return await i.response.send_message(embed=box("⚠️ التذكرة مستلمة بالفعل.", RED), ephemeral=True)
+        embed.add_field(name=CLAIMED, value=i.user.mention, inline=False)
+        await i.response.edit_message(embed=embed)
+        sec = section_of(i.channel)[1]
+        if sec["lock"]:
+            await i.channel.set_permissions(i.user, overwrite=FULL_ACCESS)
+            for rid in sec["roles"]:
+                role = i.guild.get_role(int(rid))
+                if role:
+                    await i.channel.set_permissions(role, view_channel=True, send_messages=False)
+        await i.followup.send(embed=box(
+            "👥 __- عزيزي العضو .__\n\n"
+            f"🧑‍💼 __- تم إستلام تذكرتك من قبل أحد أفراد طاقم الإدارة : {i.user.mention} .__\n\n"
+            "( وشكراً لك لإنتظارك )", GREEN))
+
+    @discord.ui.button(label="ترك التذكرة", style=discord.ButtonStyle.secondary, custom_id="leave_ticket")
+    async def leave(self, i, _):
+        embed = i.message.embeds[0]
+        index = next((n for n, f in enumerate(embed.fields) if f.name == CLAIMED), None)
+        if index is None or embed.fields[index].value != i.user.mention:
+            return await i.response.send_message(embed=box("⚠️ أنت مو مستلم هذي التذكرة.", RED), ephemeral=True)
+        embed.remove_field(index)
+        await i.response.edit_message(embed=embed)
+        sec = section_of(i.channel)[1]
+        if sec["lock"]:
+            for rid in sec["roles"]:
+                role = i.guild.get_role(int(rid))
+                if role:
+                    await i.channel.set_permissions(role, overwrite=FULL_ACCESS)
+        await i.followup.send(embed=box(f"↩️ ترك {i.user.mention} التذكرة، وهي متاحة للإستلام.", RED))
+
+    @discord.ui.button(label="قفل التذكرة", style=discord.ButtonStyle.danger, custom_id="close_ticket")
+    async def close(self, i, _):
+        confirm = discord.ui.Button(label="تأكيد القفل", style=discord.ButtonStyle.danger)
+
+        async def yes(x):
+            await x.response.edit_message(embed=box("🛑 جاري قفل التذكرة...", RED), view=None)
+            await close_ticket_channel(x.channel, x.user)
+
+        confirm.callback = yes
+        await i.response.send_message(embed=box("هل أنت متأكد من قفل التذكرة؟", RED),
+                                      view=View().add_item(confirm), ephemeral=True)
+
+# ---------- تأكيد التريد ----------
+async def handle_trade(m) -> bool:
+    cid, content = m.channel.id, m.content.strip()
+    if content.startswith("$تاكيد") and is_ticket_staff(m.author, m.channel):
+        parties = list(m.mentions)
+        if not parties:
+            async for first in m.channel.history(limit=1, oldest_first=True):
+                parties = list(first.mentions)
+        if len(parties) < 2:
+            await m.channel.send(embed=box("⚠️ اكتب: `$تاكيد @الطرف1 @الطرف2`", RED))
+            return True
+        trade_confirmations[cid] = {"members": parties, "confirmed": set()}
+        await m.channel.send(" ".join(u.mention for u in parties), embed=box(
+            "**يرجى من الطرفين كتابة:**\n\n**✅ موافق**\n\nأو\n\n**❌ رفض**\n\nداخل التذكرة.\n\n"
+            "> لن يتم احتساب الرسائل إلا من طرفي التريد.", 0xF1C40F, "تأكيد التريد"))
+        await m.delete()
+        return True
+    data = trade_confirmations.get(cid)
+    if not data or m.author not in data["members"]:
+        return False
+    if content in ("موافق", "✅ موافق", "✅"):
+        data["confirmed"].add(m.author)
+        await m.add_reaction("✅")
+        if len(data["confirmed"]) >= len(data["members"]):
+            del trade_confirmations[cid]
+            await m.channel.send(embed=box(
+                "✅ وافق الطرفان على التريد.\n\nيمكن للوسيط الآن إكمال التريد.", GREEN, "تم تأكيد التريد"))
+        return True
+    if content in ("رفض", "❌ رفض", "❌"):
+        del trade_confirmations[cid]
+        await m.channel.send(embed=box("❌ تم رفض التريد من أحد الطرفين.", RED, "تم رفض التريد"))
+        return True
+    return False
+
+# ---------- باقي ردود البوت داخل إيمبد ----------
+async def done(ctx, text):
+    await ctx.send(embed=box(f"✅ {text}", GREEN))
+    await send_mod_log(ctx.guild, f"🛠️ {ctx.command.name}", f"{ctx.author.mention}: {text}")
+
+async def say(i, text, private=False):
+    await i.response.send_message(embed=box(text), ephemeral=private)
+# ===== نهاية الإضافة =====
+# ╔══════════════════════════════════════╗
 # ║              16. التشغيل             ║
 # ╚══════════════════════════════════════╝
 if __name__ == "__main__":
