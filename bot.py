@@ -2004,6 +2004,16 @@ async def done(ctx, text):
 
 async def say(i, text, private=False):
     await i.response.send_message(embed=box(text), ephemeral=private)
+    # ---------- خانة وصف البنل متعددة الأسطر ----------
+previous_tabs = tabs
+
+def tabs():
+    result = previous_tabs()
+    result["التذاكر"] = [(p, l, "area" if p == "panel.description" else k)
+                         for p, l, k in result["التذاكر"]]
+    return result
+
+PAGE = PAGE.replace("'pairs','rolemap','colors')", "'pairs','rolemap','colors','area')")
 # ===== نهاية الإضافة =====
 # ╔══════════════════════════════════════╗
 # ║              16. التشغيل             ║
