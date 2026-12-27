@@ -2014,6 +2014,31 @@ def tabs():
     return result
 
 PAGE = PAGE.replace("'pairs','rolemap','colors')", "'pairs','rolemap','colors','area')")
+# ---------- تايم أوت للمخرب المتكرر والعناوين ----------
+base_automod = run_automod
+strikes = defaultdict(deque)
+
+async def punish(m, duration, reason):
+    try:
+        await m.author.timeout(duration, reason=reason)
+    except discord.HTTPException as e:
+        print(f"Timeout failed: {e}")
+
+async def run_automod(m, cfg):
+    exempt = (m.author.guild_permissions.manage_messages or is_whitelisted(m.guild, m.author.id)
+              or str(m.channel.id) in cfg["automod"]["ignored"])
+    if not exempt and re.match(r"\s*#{1,3}\s", m.content):
+        try:
+            await m.delete()
+        except discord.HTTPException as e:
+            print(f"Delete failed: {e}")
+        await punish(m, datetime.timedelta(minutes=5), "تكبير الكلام")
+        await send_mod_log(m.guild, "🔠 تكبير الكلام", f"{m.author.mention} | {m.channel.mention}")
+        return True
+    hit = await base_automod(m, cfg)
+    if hit and over_limit(strikes[(m.guild.id, m.author.id)], 3, 60):
+        await punish(m, datetime.timedelta(days=7), "تكرار المخالفات")
+    return hit
 # ===== نهاية الإضافة =====
 # ╔══════════════════════════════════════╗
 # ║              16. التشغيل             ║
