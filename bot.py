@@ -2039,6 +2039,171 @@ async def run_automod(m, cfg):
     if hit and over_limit(strikes[(m.guild.id, m.author.id)], 3, 60):
         await punish(m, datetime.timedelta(days=7), "تكرار المخالفات")
     return hit
+# ╔══════════════════════════════════════╗
+# ║     نافذة التكت + الأزرار + التوب     ║
+# ╚══════════════════════════════════════╝
+class TicketModal(Modal):
+    def __init__(self, gid, key, preset=None):
+        sec = get_sections(gid)[key]
+        super().__init__(title=sec["title"][:45] or "تذكرة")
+        self.key, self.preset, self.inputs, self.partner = key, preset or [], [], None
+        questions = [q.strip() for q in sec["questions"].splitlines() if q.strip()]
+        if sec["partner"]:
+            questions = [q for q in questions if "الطرف" not in q][:4]
+            self.partner = discord.ui.UserSelect(placeholder="اختر العضو...", required=True)
+        for q in questions[:5]:
+            field = TextInput(style=discord.TextStyle.short, max_length=500,
+                              required="اختياري" not in q)
+            self.inputs.append((q[:45], field))
+            self.add_item(discord.ui.Label(text=q[:45], component=field))
+        if self.partner:
+            self.add_item(discord.ui.Label(
+                text="اختر الطرف الثاني", description="ابحث باليوزر واختر العضو",
+                component=self.partner))
+
+    async def on_submit(self, i):
+        fields = self.preset + [(q, f.value or "لا يوجد") for q, f in self.inputs]
+        if self.partner:
+            member = self.partner.values[0]
+            if member.bot or member.id == i.user.id:
+                return await i.response.send_message(
+                    embed=box("⚠️ اختر طرف ثاني غيرك ومو بوت.", RED), ephemeral=True)
+            fields.append(("الطرف الثاني", member.mention))
+        await open_ticket(i, self.key, fields)
+
+# ---------- أزرار التكت ----------
+reminded = {}
+OldControls = TicketControlView
+
+class TicketControlView(OldControls):
+    def __init__(self):
+        super().__init__()
+        items = {c.custom_id: c for c in self.children}
+        self.clear_items()
+        green, grey, red = (discord.ButtonStyle.success, discord.ButtonStyle.secondary,
+                            discord.ButtonStyle.danger)
+        layout = [
+            ("claim_ticket", "استلام", "🎫", green, 0, None),
+            ("leave_ticket", "ترك التذكرة", "↩️", grey, 0, None),
+            ("t_add", "إضافة", "👤", grey, 0, self.add_member),
+            ("t_remind", "تذكير", "📣", grey, 0, self.remind),
+            ("t_rename", "إعادة تسمية", "✍️", grey, 0, self.rename),
+            ("close_ticket", "حذف التذكرة", "🗑️", red, 1, self.delete_ticket),
+        ]
+        for cid, label, emoji, style, row, action in layout:
+            button = items.get(cid) or discord.ui.Button(custom_id=cid)
+            button.label, button.emoji, button.style, button.row = label, emoji, style, row
+            if action:
+                button.callback = action
+            self.add_item(button)
+
+    async def add_member(self, i):
+        pick = discord.ui.UserSelect(placeholder="اختر العضو...")
+
+        async def chosen(x):
+            member = pick.values[0]
+            await x.channel.set_permissions(member, overwrite=FULL_ACCESS)
+            await x.response.edit_message(embed=box(f"✅ تمت الإضافة.", GREEN), view=None)
+            await x.channel.send(member.mention, embed=box(f"👤 تمت إضافة {member.mention} للتذكرة.", GREEN))
+
+        pick.callback = chosen
+        await i.response.send_message(view=View().add_item(pick), ephemeral=True)
+
+    async def remind(self, i):
+        if time.time() - reminded.get(i.channel.id, 0) < 300:
+            return await i.response.send_message(embed=box("⏳ التذكير كل 5 دقايق.", RED), ephemeral=True)
+        reminded[i.channel.id] = time.time()
+        owner = (i.channel.topic or "").split(":")[-1]
+        await i.response.send_message(f"<@{owner}>", embed=box("📣 عندك تذكرة بانتظار ردك."))
+
+    async def rename(self, i):
+        async def apply(x, value):
+            await x.response.defer(ephemeral=True)
+            await x.channel.edit(name=value[:100])
+            await x.followup.send(embed=box("✅ تم تغيير الاسم.", GREEN), ephemeral=True)
+
+        await i.response.send_modal(InputModal("إعادة تسمية", "الاسم الجديد", apply))
+
+    async def delete_ticket(self, i):
+        confirm = discord.ui.Button(label="تأكيد الحذف", style=discord.ButtonStyle.danger)
+
+        async def yes(x):
+            await x.response.edit_message(embed=box("🛑 جاري حذف التذكرة...", RED), view=None)
+            keeps = section_of(x.channel)[1]["closed"]
+            await close_ticket_channel(x.channel, x.user)
+            if keeps:
+                await x.channel.delete()
+
+        confirm.callback = yes
+        await i.response.send_message(embed=box("متأكد من حذف التذكرة؟", RED),
+                                      view=View().add_item(confirm), ephemeral=True)
+
+# ---------- لوحة التوب ----------
+DEFAULT_CONFIG["top_channel_id"] = 1587096487907692614
+memory_activity, voice_since = {}, {}
+
+def bump(member, field, amount):
+    key = f"{member.guild.id}_{member.id}"
+    if db is not None:
+        db.activity.update_one({"_id": key}, {"$inc": {field: amount},
+                               "$set": {"guild": member.guild.id, "user": member.id}}, upsert=True)
+    else:
+        row = memory_activity.setdefault(key, {"guild": member.guild.id, "user": member.id})
+        row[field] = row.get(field, 0) + amount
+
+def duration_text(seconds):
+    minutes = int(seconds) // 60
+    d, h, m = minutes // 1440, minutes // 60 % 24, minutes % 60
+    return "&".join(x for x in (f"{d}d" if d else "", f"{h}h" if h else "", f"{m}m") if x)
+
+def ranking(scores, me, label, show):
+    order = sorted((u for u in scores if scores[u] > 0), key=scores.get, reverse=True)
+    lines = [f"🔶 | #{n} <@{u}> - {label}: **{show(scores[u])}**" for n, u in enumerate(order[:5], 1)]
+    if me in order[5:]:
+        lines.append(f"🔷 | **#{order.index(me) + 1}** <@{me}> - {label}: **{show(scores[me])}**")
+    return "\n".join(lines) or "لا توجد بيانات بعد"
+
+@bot.listen("on_message")
+async def top_listener(m):
+    if m.author.bot or not m.guild:
+        return
+    if m.content.strip() != "توب" or m.channel.id != int(get_config(m.guild.id)["top_channel_id"] or 0):
+        return bump(m.author, "messages", 1)
+    rows = (list(db.activity.find({"guild": m.guild.id})) if db is not None
+            else [r for r in memory_activity.values() if r["guild"] == m.guild.id])
+    texts = {r["user"]: r.get("messages", 0) for r in rows}
+    voice = {r["user"]: r.get("voice", 0) for r in rows}
+    for (gid, uid), start in voice_since.items():
+        if gid == m.guild.id:
+            voice[uid] = voice.get(uid, 0) + time.time() - start
+    await m.channel.send(embed=box(
+        f"**💬 أفضل نقاط الكتابة**\n{ranking(texts, m.author.id, 'الرسائل', lambda v: f'{v:,}')}\n\n"
+        f"**🎙️ أفضل نقاط الصوت**\n{ranking(voice, m.author.id, 'الزمن', duration_text)}"))
+
+@bot.listen("on_voice_state_update")
+async def top_voice(member, before, after):
+    key = (member.guild.id, member.id)
+    if member.bot:
+        return
+    if after.channel and key not in voice_since:
+        voice_since[key] = time.time()
+    elif not after.channel and key in voice_since:
+        bump(member, "voice", int(time.time() - voice_since.pop(key)))
+
+@bot.listen("on_ready")
+async def top_ready():
+    for guild in bot.guilds:
+        for channel in guild.voice_channels:
+            for member in channel.members:
+                if not member.bot:
+                    voice_since.setdefault((guild.id, member.id), time.time())
+
+tabs_before_top = tabs
+
+def tabs():
+    result = tabs_before_top()
+    result["أدوات"].append(("top_channel_id", "روم التوب", "channel"))
+    return result
 # ===== نهاية الإضافة =====
 # ╔══════════════════════════════════════╗
 # ║              16. التشغيل             ║
